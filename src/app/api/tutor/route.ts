@@ -47,19 +47,21 @@ function friendlyTutorFailure(): string {
 }
 
 function tokenBudgetFor(action: string): number {
+  // Thorough lessons used to hit the ceiling mid-sentence (e.g. cut at "2. **State").
+  // Keep headroom so examples + a check fit in one reply.
   switch (action) {
     case "request_hint":
-      return 1536
-    case "recap":
       return 2048
+    case "recap":
+      return 3072
     case "submit_answer":
-      return 3072
-    case "request_reexplanation":
-      return 3072
-    case "start_lesson":
       return 4096
+    case "request_reexplanation":
+      return 4096
+    case "start_lesson":
+      return 8192
     default:
-      return 3072
+      return 4096
   }
 }
 
@@ -388,11 +390,14 @@ export async function POST(req: NextRequest) {
     // Stops if the student leaves (req.signal) so nothing is wasted or saved twice.
     const abort = new AbortController()
     req.signal.addEventListener("abort", () => abort.abort(), { once: true })
+    // Long lessons need more wall-clock time; stay under Vercel maxDuration (60s).
+    const streamTimeoutMs =
+      action === "start_lesson" ? 55000 : action === "submit_answer" ? 50000 : 45000
     const started = await streamGemini({
       systemInstruction,
       parts: [{ text: userContent }],
       maxOutputTokens: tokenBudgetFor(action),
-      timeoutMs: 40000,
+      timeoutMs: streamTimeoutMs,
       signal: abort.signal,
     })
 
@@ -609,12 +614,21 @@ export async function POST(req: NextRequest) {
         validationFailed: !parseOk,
       })
 
+      // Heuristic: cut off mid-markdown or mid-list (token limit / timeout)
+      const trimmed = reply.trimEnd()
+      const looksTruncated =
+        /\*\*[^*]*$/.test(trimmed) ||
+        /\*[^*\n]+$/.test(trimmed) ||
+        /\n\s*\d+\.\s*\*?\*?[A-Za-z][^*\n]{0,40}$/.test(trimmed) ||
+        (trimmed.length > 80 && !/[.!?…]["')\]]?\s*$/.test(trimmed) && !trimmed.endsWith(":"))
+
       return {
         reply,
         model,
         level: teachingLevel,
         sessionId: finalSessionId,
         retrievedChunks: retrievalCount,
+        incomplete: looksTruncated,
         state: nextState
           ? {
               currentStage: nextState.currentStage,
