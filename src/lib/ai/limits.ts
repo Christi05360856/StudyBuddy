@@ -3,7 +3,9 @@
 // Only material processing (expensive) keeps a daily allowance, and only SUCCESSFUL runs count.
 
 export const AI_LIMITS = {
-  "process-material": 3,
+  // Exam season: students need many notes. 20 successful process runs / day (Lagos midnight reset).
+  // Still protects the API from abuse; failures do not count.
+  "process-material": 20,
 } as const
 
 export type AiFeature = keyof typeof AI_LIMITS
