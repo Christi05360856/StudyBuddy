@@ -52,6 +52,8 @@ function QuizContent() {
   const [loading, setLoading] = useState(true)
   // Every question this note has (shuffled once). The quiz uses the first "count" of them.
   const [pool, setPool] = useState<Question[]>([])
+  // Which note this quiz belongs to (shown so students know it is not mixed with other notes)
+  const [materialTitle, setMaterialTitle] = useState<string>("")
   // true when the quiz only has the questions the student missed before
   const [retryMode, setRetryMode] = useState(false)
 
@@ -78,7 +80,10 @@ function QuizContent() {
 
   useEffect(() => {
     const loadQuestions = async () => {
+      // Quizzes are always for ONE material. No course-wide mixed pool.
       if (!materialId) {
+        setPool([])
+        setMaterialTitle("")
         setLoading(false)
         return
       }
@@ -87,30 +92,49 @@ function QuizContent() {
       let list: Question[] = []
       let retry = false
 
-      // "Practice my mistakes": only the questions missed in an earlier attempt
+      // Load the note title so the setup screen is clear about which material this quiz is for
+      const { data: matRow } = await supabase
+        .from("materials")
+        .select("title")
+        .eq("id", materialId)
+        .maybeSingle()
+      if (matRow?.title) setMaterialTitle(String(matRow.title))
+
+      // "Practice my mistakes": only the questions missed in an earlier attempt for THIS material
       if (retryAttemptId) {
         const { data: attempt } = await supabase
           .from("quiz_attempts")
-          .select("answers")
+          .select("answers, material_id")
           .eq("id", retryAttemptId)
           .single()
 
-        const earlier = (attempt?.answers ?? {}) as Record<string, number>
-        const ids = Object.keys(earlier)
+        // Guard: do not pull mistakes from a different note
+        if (attempt && String((attempt as { material_id?: string }).material_id || "") === materialId) {
+          const earlier = (attempt?.answers ?? {}) as Record<string, number>
+          const ids = Object.keys(earlier)
 
-        if (ids.length > 0) {
-          const { data: asked } = await supabase.from("questions").select(columns).in("id", ids)
-          const missed = (asked ?? []).filter((q) => earlier[q.id] !== q.correct_index)
-          if (missed.length > 0) {
-            list = missed
-            retry = true
+          if (ids.length > 0) {
+            const { data: asked } = await supabase
+              .from("questions")
+              .select(columns)
+              .eq("material_id", materialId)
+              .in("id", ids)
+            const missed = (asked ?? []).filter((q) => earlier[q.id] !== q.correct_index)
+            if (missed.length > 0) {
+              list = missed
+              retry = true
+            }
           }
         }
         // Nothing to practise (or the questions were replaced): fall through to a normal quiz
       }
 
       if (!retry) {
-        const { data, error } = await supabase.from("questions").select(columns).eq("material_id", materialId)
+        // Strict: only questions that belong to this material_id
+        const { data, error } = await supabase
+          .from("questions")
+          .select(columns)
+          .eq("material_id", materialId)
         if (error || !data || data.length === 0) {
           setPool([])
           setLoading(false)
@@ -313,8 +337,11 @@ function QuizContent() {
         <div className="flex-1 px-5 py-8 max-w-lg mx-auto w-full space-y-6">
           <div>
             <h1 className="text-2xl font-semibold">{title}</h1>
+            {materialTitle ? (
+              <p className="text-sm font-medium text-foreground mt-1 truncate">{materialTitle}</p>
+            ) : null}
             <p className="text-sm text-gray-500 mt-1">
-              Choose how many questions you want and how much time you get.
+              Questions from this note only — not mixed with your other materials.
             </p>
           </div>
 
@@ -528,7 +555,12 @@ function QuizContent() {
       <div className="px-5 pt-6 pb-4 border-b border-border">
         <div className="max-w-lg mx-auto">
           <div className="flex items-center justify-between mb-3">
-            <p className="text-sm text-gray-500 capitalize">{retryMode ? "Practice" : type}</p>
+            <div className="min-w-0">
+              <p className="text-sm text-gray-500 capitalize">{retryMode ? "Practice" : type}</p>
+              {materialTitle ? (
+                <p className="text-xs text-gray-400 truncate max-w-[12rem]">{materialTitle}</p>
+              ) : null}
+            </div>
             <div className="flex items-center gap-1.5 text-sm font-medium bg-muted px-3 py-1 rounded-full">
               <span className={cn(timed && timeLeft < 60 && "text-danger")}>
                 {String(shownMinutes).padStart(2, "0")}:{String(shownSeconds).padStart(2, "0")}
