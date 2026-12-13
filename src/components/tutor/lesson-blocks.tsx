@@ -184,40 +184,81 @@ export function UnderstandingCheckCard({
   )
 }
 
-/** WhatsApp-style chat bubble with time */
+/** WhatsApp-style chat bubble with time + optional discreet retry */
 export function TutorBubble({
   role,
   content,
   at,
+  incomplete,
+  onRetry,
+  retryDisabled,
 }: {
   role: "user" | "assistant"
   content: string
   at?: number | string | null
+  /** True when the server thinks the answer was cut off */
+  incomplete?: boolean
+  /** Regenerate this assistant reply (only for assistant) */
+  onRetry?: () => void
+  retryDisabled?: boolean
 }) {
   const time = formatMessageTime(at ?? null)
   const isUser = role === "user"
 
   return (
-    <div className={cn("flex flex-col max-w-[min(100%,22rem)] sm:max-w-[min(100%,28rem)]", isUser ? "ml-auto items-end" : "items-start")}>
+    <div
+      className={cn(
+        "flex flex-col max-w-[min(100%,22rem)] sm:max-w-[min(100%,28rem)]",
+        isUser ? "ml-auto items-end" : "items-start"
+      )}
+    >
       <div
         className={cn(
-          "px-3.5 py-2.5 text-sm leading-relaxed shadow-sm",
+          "px-3.5 py-2.5 text-sm leading-relaxed shadow-sm relative",
           isUser
             ? "bg-primary text-white rounded-2xl rounded-br-md whitespace-pre-wrap"
             : "bg-card border border-border text-foreground rounded-2xl rounded-bl-md"
         )}
       >
         {isUser ? content : <Markdown text={content} />}
-        {time ? (
-          <p
-            className={cn(
-              "text-[10px] mt-1 text-right leading-none",
-              isUser ? "text-white/75" : "text-gray-400"
-            )}
-          >
-            {time}
+        {incomplete && !isUser ? (
+          <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-2">
+            This answer stopped early. Use retry to continue.
           </p>
         ) : null}
+        <div className="flex items-end justify-end gap-2 mt-1">
+          {!isUser && onRetry ? (
+            <button
+              type="button"
+              onClick={onRetry}
+              disabled={retryDisabled}
+              title="Retry this answer"
+              aria-label="Retry this answer"
+              className={cn(
+                // Small, corner-only control — hard to hit by accident while scrolling
+                "inline-flex h-6 w-6 items-center justify-center rounded-md",
+                "text-gray-400 hover:text-primary hover:bg-muted/80",
+                "opacity-60 hover:opacity-100 transition-opacity",
+                "disabled:opacity-30 disabled:pointer-events-none"
+              )}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+            </button>
+          ) : null}
+          {time ? (
+            <p
+              className={cn(
+                "text-[10px] leading-none",
+                isUser ? "text-white/75" : "text-gray-400"
+              )}
+            >
+              {time}
+            </p>
+          ) : null}
+        </div>
       </div>
     </div>
   )
