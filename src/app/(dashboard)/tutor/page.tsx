@@ -48,6 +48,11 @@ type Message = {
   /** When set, the check on this message is locked after answer */
   checkLocked?: boolean
   selectedAnswer?: string
+  /** Stream stopped early (token/time limit or network) */
+  incomplete?: boolean
+  /** Student prompt that produced this assistant reply — powers the retry control */
+  retryPrompt?: string
+  retryAction?: ThinkingMode
 }
 
 type FolderCourse = { id: string; code: string; title: string | null }
@@ -529,6 +534,7 @@ function TutorContent() {
         "I had trouble with that reply. Please try again — your notes are still here."
       )
     }
+    const incomplete = Boolean(data.incomplete)
     const check =
       extractCheck(data as Parameters<typeof extractCheck>[0]) ?? (keepPending ? pendingCheck : null)
     setPendingCheck(check)
@@ -545,6 +551,9 @@ function TutorContent() {
             createdAt: last.createdAt || Date.now(),
             check,
             evaluation: (data.evaluation as Message["evaluation"]) || null,
+            incomplete,
+            retryPrompt: last.retryPrompt,
+            retryAction: last.retryAction,
           },
         ]
       }
@@ -556,9 +565,129 @@ function TutorContent() {
           createdAt: Date.now(),
           check,
           evaluation: (data.evaluation as Message["evaluation"]) || null,
+          incomplete,
         },
       ]
     })
+  }
+
+  const retryAssistantAt = async (index: number) => {
+    if (loading) return
+    const target = messages[index]
+    if (!target || target.role !== "assistant") return
+    const prompt = target.retryPrompt?.trim()
+    if (!prompt) {
+      setSendError("Nothing to retry for this message. Ask again in the box below.")
+      return
+    }
+    const action = (target.retryAction || "student_message") as ThinkingMode
+
+    setSendError(null)
+    setLoading(true)
+    setThinkingMode(
+      action === "start_lesson"
+        ? "start_lesson"
+        : action === "request_hint"
+          ? "request_hint"
+          : action === "request_reexplanation"
+            ? "request_reexplanation"
+            : action === "recap"
+              ? "recap"
+              : "student_message"
+    )
+
+    setMessages((prev) => {
+      const copy = [...prev]
+      copy[index] = {
+        role: "assistant",
+        content: "…",
+        createdAt: Date.now(),
+        retryPrompt: prompt,
+        retryAction: action,
+      }
+      return copy
+    })
+
+    try {
+      const apiAction =
+        action === "start_lesson"
+          ? "start_lesson"
+          : action === "request_hint" || action === "request_reexplanation" || action === "recap"
+            ? action
+            : "student_message"
+      const res = await fetch("/api/tutor", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: apiAction,
+          stream: true,
+          sessionId,
+          message: prompt,
+          level,
+          context,
+          studentName,
+          history: messages.slice(Math.max(0, index - 6), index).map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+          materialId,
+          topic: activeTopic || "general",
+          firstMessage: apiAction === "start_lesson",
+        }),
+      })
+      const { ok, data } = await readTutorResponse(
+        res,
+        (full) => {
+          setMessages((prev) => {
+            const copy = [...prev]
+            if (copy[index]?.role === "assistant") copy[index] = { ...copy[index], content: full }
+            return copy
+          })
+        },
+        (ev) => {
+          setMessages((prev) => {
+            const copy = [...prev]
+            if (copy[index]?.role === "assistant") {
+              copy[index] = {
+                ...copy[index],
+                evaluation: ev as unknown as Message["evaluation"],
+              }
+            }
+            return copy
+          })
+        }
+      )
+      if (!ok || !data.reply) throw new Error(String(data.error || "Retry failed"))
+      if (typeof data.sessionId === "string" && data.sessionId) setSessionId(data.sessionId)
+      const replyText = String(data.reply || "")
+      const check = extractCheck(data as Parameters<typeof extractCheck>[0])
+      if (check) setPendingCheck(check)
+      const st = stageFrom(data as { state?: { currentStage?: string } | null })
+      if (st) setLessonStage(st)
+      setMessages((prev) => {
+        const copy = [...prev]
+        copy[index] = {
+          role: "assistant",
+          content: replyText || "No reply.",
+          createdAt: Date.now(),
+          check,
+          evaluation: (data.evaluation as Message["evaluation"]) || null,
+          incomplete: Boolean(data.incomplete),
+          retryPrompt: prompt,
+          retryAction: action,
+        }
+        return copy
+      })
+    } catch (err) {
+      setSendError((err instanceof Error && err.message) || "Retry failed. Please try again.")
+      setMessages((prev) => {
+        const copy = [...prev]
+        copy[index] = { ...target, incomplete: true }
+        return copy
+      })
+    } finally {
+      setLoading(false)
+    }
   }
 
   const startTopic = async (topic: string) => {
@@ -629,14 +758,23 @@ function TutorContent() {
         }
       }
 
-      setMessages([{ role: "assistant", content: "…", createdAt: Date.now() }])
+      const startPrompt = `Teach me this topic thoroughly: "${topic}". Cover the key ideas (what it is, why it matters, how it works), give a clear worked example if there is any calculation, procedure, or code, then check my understanding once.`
+      setMessages([
+        {
+          role: "assistant",
+          content: "…",
+          createdAt: Date.now(),
+          retryPrompt: startPrompt,
+          retryAction: "start_lesson",
+        },
+      ])
       const res = await fetch("/api/tutor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "start_lesson",
           stream: true,
-          message: `Teach me this topic thoroughly: "${topic}". Cover the key ideas (what it is, why it matters, how it works), give a clear worked example if there is any calculation, procedure, or code, then check my understanding once.`,
+          message: startPrompt,
           level,
           context,
           studentName,
@@ -658,14 +796,25 @@ function TutorContent() {
       }
       applyTutorData(data)
     } catch (err) {
-      setMessages([
-        {
-          role: "assistant",
-          content:
-            (err instanceof Error && err.message) || "Could not start this topic. Please try again.",
-          createdAt: Date.now(),
-        },
-      ])
+      const msg =
+        (err instanceof Error && err.message) || "Could not start this topic. Please try again."
+      setMessages((prev) => {
+        const last = prev[prev.length - 1]
+        if (last?.role === "assistant" && last.content && last.content !== "…") {
+          return [{ ...last, incomplete: true }]
+        }
+        return [
+          {
+            role: "assistant",
+            content: msg,
+            createdAt: Date.now(),
+            incomplete: true,
+            retryPrompt: `Teach me this topic thoroughly: "${topic}". Cover the key ideas (what it is, why it matters, how it works), give a clear worked example if there is any calculation, procedure, or code, then check my understanding once.`,
+            retryAction: "start_lesson",
+          },
+        ]
+      })
+      setSendError(msg)
     } finally {
       setLoading(false)
     }
@@ -720,7 +869,16 @@ function TutorContent() {
     setThinkingMode("student_message")
 
     try {
-      setMessages((prev) => [...prev, { role: "assistant", content: "…", createdAt: Date.now() }])
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: "…",
+          createdAt: Date.now(),
+          retryPrompt: text,
+          retryAction: "student_message",
+        },
+      ])
       const res = await fetch("/api/tutor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -767,7 +925,16 @@ function TutorContent() {
     setLoading(true)
     setThinkingMode(action)
     try {
-      setMessages((prev) => [...prev, { role: "assistant", content: "…", createdAt: Date.now() }])
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: "…",
+          createdAt: Date.now(),
+          retryPrompt: trimmed,
+          retryAction: action,
+        },
+      ])
       const res = await fetch("/api/tutor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -817,7 +984,17 @@ function TutorContent() {
     setLoading(true)
     setThinkingMode("submit_answer")
     try {
-      setMessages((prev) => [...prev, { role: "assistant", content: "…", createdAt: Date.now() }])
+      const answerPrompt = text.trim()
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: "…",
+          createdAt: Date.now(),
+          retryPrompt: answerPrompt,
+          retryAction: "student_message",
+        },
+      ])
       const res = await fetch("/api/tutor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -825,8 +1002,8 @@ function TutorContent() {
           action: "submit_answer",
           stream: true,
           sessionId,
-          message: text.trim(),
-          answer: { questionId, text: text.trim() },
+          message: answerPrompt,
+          answer: { questionId, text: answerPrompt },
           level,
           context,
           studentName,
@@ -1038,7 +1215,18 @@ function TutorContent() {
                   <EvaluationCard evaluation={m.evaluation} />
                 )}
                 {!(m.role === "assistant" && (m.content === "…" || m.content === "")) && (
-                  <TutorBubble role={m.role} content={m.content} at={m.createdAt} />
+                  <TutorBubble
+                    role={m.role}
+                    content={m.content}
+                    at={m.createdAt}
+                    incomplete={m.incomplete}
+                    onRetry={
+                      m.role === "assistant" && m.retryPrompt
+                        ? () => void retryAssistantAt(i)
+                        : undefined
+                    }
+                    retryDisabled={loading}
+                  />
                 )}
                 {m.role === "assistant" &&
                   m.check &&
