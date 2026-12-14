@@ -223,7 +223,7 @@ export function TutorBubble({
         {isUser ? content : <Markdown text={content} />}
         {incomplete && !isUser ? (
           <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-2">
-            This answer stopped early. Use retry to continue.
+            This answer looks incomplete. Tap the small retry icon if you need the rest.
           </p>
         ) : null}
         <div className="flex items-end justify-end gap-2 mt-1">
