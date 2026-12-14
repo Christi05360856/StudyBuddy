@@ -614,13 +614,15 @@ export async function POST(req: NextRequest) {
         validationFailed: !parseOk,
       })
 
-      // Heuristic: cut off mid-markdown or mid-list (token limit / timeout)
+      // Only flag *real* cut-offs. Do NOT use "doesn't end with a period" —
+      // complete answers often end with a list, table row, colon, or soft close.
       const trimmed = reply.trimEnd()
-      const looksTruncated =
-        /\*\*[^*]*$/.test(trimmed) ||
-        /\*[^*\n]+$/.test(trimmed) ||
-        /\n\s*\d+\.\s*\*?\*?[A-Za-z][^*\n]{0,40}$/.test(trimmed) ||
-        (trimmed.length > 80 && !/[.!?…]["')\]]?\s*$/.test(trimmed) && !trimmed.endsWith(":"))
+      const openBoldAtEnd = /\*\*[^*\n]+$/.test(trimmed) // e.g. "2. **State"
+      const fenceCount = (trimmed.match(/```/g) || []).length
+      const openCodeFence = fenceCount % 2 === 1
+      // Classic token-limit cut: numbered heading that never closed its bold
+      const cutNumberedHeading = /\n\s*\d+\.\s+\*\*[^*\n]{0,60}$/.test(trimmed)
+      const looksTruncated = openBoldAtEnd || openCodeFence || cutNumberedHeading
 
       return {
         reply,
