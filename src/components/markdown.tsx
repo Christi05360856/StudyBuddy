@@ -150,6 +150,58 @@ function renderList(items: ListItem[], start: number): { node: ReactNode; next: 
   }
 }
 
+
+const TABLE_ROW = /^\s*\|(.+)\|\s*$/
+const TABLE_SEP = /^\s*\|?[\s:]*-{3,}[\s|:-]*$/
+
+function parseTableRow(line: string): string[] | null {
+  const m = line.match(TABLE_ROW)
+  if (!m) return null
+  return m[1].split("|").map((c) => c.trim())
+}
+
+function isTableSeparator(line: string): boolean {
+  if (!line.includes("-")) return false
+  // |---|---| or ---|--- with optional colons
+  const core = line.trim().replace(/^\|/, "").replace(/\|$/, "")
+  const parts = core.split("|")
+  if (parts.length < 1) return false
+  return parts.every((p) => /^\s*:?-{3,}:?\s*$/.test(p))
+}
+
+function renderTable(header: string[], rows: string[][], key: string): ReactNode {
+  const cols = header.length
+  return (
+    <div key={key} className="my-2 overflow-x-auto rounded-xl border border-border">
+      <table className="w-full min-w-[16rem] border-collapse text-left text-[13px]">
+        <thead>
+          <tr className="bg-muted/70">
+            {header.map((cell, i) => (
+              <th
+                key={i}
+                className="border-b border-border px-3 py-2 font-semibold text-foreground align-top"
+              >
+                {inline(cell)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, ri) => (
+            <tr key={ri} className={ri % 2 === 0 ? "bg-card" : "bg-muted/30"}>
+              {Array.from({ length: cols }).map((_, ci) => (
+                <td key={ci} className="border-b border-border/70 px-3 py-2 align-top text-foreground">
+                  {inline(row[ci] ?? "")}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 export function Markdown({ text }: { text: string }) {
   // Clean LaTeX first so lists/headings still parse
   const cleaned = latexToReadable(text)
@@ -158,7 +210,11 @@ export function Markdown({ text }: { text: string }) {
   let i = 0
 
   const startsBlock = (line: string) =>
-    LIST_LINE.test(line) || HEADING_LINE.test(line) || RULE_LINE.test(line) || line.trim().startsWith("```")
+    LIST_LINE.test(line) ||
+    HEADING_LINE.test(line) ||
+    RULE_LINE.test(line) ||
+    line.trim().startsWith("```") ||
+    TABLE_ROW.test(line)
 
   while (i < lines.length) {
     const line = lines[i]
@@ -202,6 +258,26 @@ export function Markdown({ text }: { text: string }) {
       )
       i++
       continue
+    }
+
+
+    // GFM-style pipe tables: header | sep | rows
+    if (TABLE_ROW.test(line)) {
+      const header = parseTableRow(line)
+      const next = lines[i + 1] ?? ""
+      if (header && isTableSeparator(next)) {
+        i += 2 // skip header + separator
+        const rows: string[][] = []
+        while (i < lines.length) {
+          const row = parseTableRow(lines[i])
+          if (!row) break
+          rows.push(row)
+          i++
+        }
+        blocks.push(renderTable(header, rows, `tbl${i}`))
+        continue
+      }
+      // Lone pipe line without a proper table header/sep → treat as paragraph text
     }
 
     if (LIST_LINE.test(line)) {
