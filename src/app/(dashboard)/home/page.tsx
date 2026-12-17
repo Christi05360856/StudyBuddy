@@ -5,11 +5,13 @@ import { useEffect, useState } from "react"
 import { BottomNav } from "@/components/bottom-nav"
 import { Plus, Loader2, ChevronRight, FileText, Flame, Calendar } from "lucide-react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
 import { computeStreak, daysUntil, lagosToday } from "@/lib/streak"
 import { cn } from "@/lib/utils"
 import { ListPageSkeleton } from "@/components/ui/skeleton"
 import { HeadphonesButton } from "@/components/music/headphones-button"
+import { Button } from "@/components/ui/button"
 import type { SharedMaterialRow } from "@/lib/share"
 
 type Course = {
@@ -35,83 +37,114 @@ function getInitials(fullName: string): string {
 }
 
 export default function HomePage() {
+  const router = useRouter()
   const [fullName, setFullName] = useState("")
   const [courses, setCourses] = useState<Course[]>([])
   const [notes, setNotes] = useState<Note[]>([])
   const [search, setSearch] = useState("")
   const [loading, setLoading] = useState(true)
   const [streak, setStreak] = useState(0)
-  const [deptShares, setDeptShares] = useState<
-    { code: string; title: string | null; count: number }[]
-  >([])
+  const [deptSharedNotes, setDeptSharedNotes] = useState<SharedMaterialRow[]>([])
+  const [addedSharedIds, setAddedSharedIds] = useState<Set<string>>(new Set())
+  const [addingId, setAddingId] = useState<string | null>(null)
+  const [addError, setAddError] = useState<string | null>(null)
   const supabase = createClient()
 
-  useEffect(() => {
-    const load = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      if (!user) {
-        setLoading(false)
-        return
-      }
-
-      const [profileRes, coursesRes, notesRes, daysRes] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("full_name, department, level, institution")
-          .eq("id", user.id)
-          .single(),
-        supabase
-          .from("courses")
-          .select("id, code, title, assessment_date")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("materials")
-          .select("id, title, course_id, status, created_at")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false }),
-        supabase.from("study_days").select("day").eq("user_id", user.id),
-      ])
-
-      if (profileRes.data?.full_name) setFullName(profileRes.data.full_name)
-      if (coursesRes.data) setCourses(coursesRes.data)
-      if (notesRes.data) setNotes(notesRes.data)
-
-      const days = (daysRes.data ?? []).map((r) => r.day as string)
-      setStreak(computeStreak(days))
-
-      // Department shared courses (grouped by code)
-      if (profileRes.data?.institution && profileRes.data?.department) {
-        const { data: shared } = await supabase
-          .from("shared_materials")
-          .select("course_code, course_title, code_normalized")
-          .eq("institution", profileRes.data.institution)
-          .eq("department", profileRes.data.department)
-
-        const map = new Map<string, { code: string; title: string | null; count: number }>()
-        for (const row of shared || []) {
-          const k = row.code_normalized as string
-          const prev = map.get(k)
-          if (prev) prev.count += 1
-          else
-            map.set(k, {
-              code: row.course_code as string,
-              title: (row.course_title as string) || null,
-              count: 1,
-            })
-        }
-        setDeptShares([...map.values()].slice(0, 6))
-      }
-
+  const load = async () => {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) {
       setLoading(false)
+      return
     }
+
+    const [profileRes, coursesRes, notesRes, daysRes, addedRes] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select("full_name, department, level, institution")
+        .eq("id", user.id)
+        .single(),
+      supabase
+        .from("courses")
+        .select("id, code, title, assessment_date")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("materials")
+        .select("id, title, course_id, status, created_at")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false }),
+      supabase.from("study_days").select("day").eq("user_id", user.id),
+      supabase.from("added_shared_materials").select("shared_material_id").eq("user_id", user.id),
+    ])
+
+    if (profileRes.data?.full_name) setFullName(profileRes.data.full_name)
+    if (coursesRes.data) setCourses(coursesRes.data)
+    if (notesRes.data) setNotes(notesRes.data)
+
+    const days = (daysRes.data ?? []).map((r) => r.day as string)
+    setStreak(computeStreak(days))
+
+    setAddedSharedIds(
+      new Set((addedRes.data || []).map((a: { shared_material_id: string }) => a.shared_material_id))
+    )
+
+    // Individual shared notes for this department (not only course groups)
+    if (profileRes.data?.institution && profileRes.data?.department) {
+      const { data: shared } = await supabase
+        .from("shared_materials")
+        .select("*")
+        .eq("institution", profileRes.data.institution)
+        .eq("department", profileRes.data.department)
+        .order("created_at", { ascending: false })
+        .limit(30)
+
+      setDeptSharedNotes((shared as SharedMaterialRow[]) || [])
+    }
+
+    setLoading(false)
+  }
+
+  useEffect(() => {
     load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const addSharedFromHome = async (row: SharedMaterialRow) => {
+    setAddingId(row.id)
+    setAddError(null)
+    try {
+      // No course_id → function creates the course if needed
+      const { data: newMaterialId, error } = await supabase.rpc("add_shared_material_to_course", {
+        p_shared_id: row.id,
+        p_course_id: null,
+      })
+      if (error) {
+        console.error(error)
+        setAddError(error.message || "Could not add this note.")
+        return
+      }
+      setAddedSharedIds((prev) => new Set(prev).add(row.id))
+      await load()
+      // Open the course that now holds the note
+      if (newMaterialId) {
+        const { data: mat } = await supabase
+          .from("materials")
+          .select("course_id")
+          .eq("id", newMaterialId)
+          .maybeSingle()
+        if (mat?.course_id) {
+          router.push(`/courses/${mat.course_id}`)
+          return
+        }
+      }
+    } finally {
+      setAddingId(null)
+    }
+  }
+
   const firstName = fullName.split(" ")[0] || "there"
-  // Use Africa/Lagos so greeting matches Nigerian local time (not UTC server time)
   const lagosHour = Number(
     new Date().toLocaleString("en-GB", {
       timeZone: "Africa/Lagos",
@@ -124,7 +157,6 @@ export default function HomePage() {
 
   const notesCount = (courseId: string) => notes.filter((n) => n.course_id === courseId).length
 
-  // Nearest upcoming assessment (or most recent past one if none upcoming)
   const today = lagosToday()
   const withDate = courses.filter((c) => c.assessment_date)
   const upcoming = withDate
@@ -138,6 +170,8 @@ export default function HomePage() {
     (c) => c.code.toLowerCase().includes(query) || (c.title ?? "").toLowerCase().includes(query)
   )
   const matchedNotes = notes.filter((n) => n.title.toLowerCase().includes(query))
+
+  const pendingShares = deptSharedNotes.filter((r) => !addedSharedIds.has(r.id))
 
   return (
     <div className="min-h-screen pb-24">
@@ -163,7 +197,6 @@ export default function HomePage() {
 
         {loading && <ListPageSkeleton rows={6} />}
 
-        {/* Streak (+ next assessment only when a date is set) */}
         {!loading && (
           <div
             className={cn(
@@ -203,7 +236,6 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Continue studying — most recent ready note */}
         {!loading && (() => {
           const ready = notes.filter((n) => n.status === "ready" || !n.status)
           const last = ready[0]
@@ -290,29 +322,47 @@ export default function HomePage() {
               </div>
             </Link>
 
-            {deptShares.length > 0 && (
+            {!loading && pendingShares.length > 0 && (
               <div className="mb-8">
                 <h2 className="font-semibold text-foreground mb-1">From your department</h2>
-                <p className="text-xs text-gray-500 mb-3">Shared courses — add them free, no AI cost.</p>
+                <p className="text-xs text-gray-500 mb-3">
+                  Tap Add — we create the course for you. No AI cost.
+                </p>
+                {addError && (
+                  <p className="text-sm text-danger bg-red-50 dark:bg-red-950/40 px-3 py-2 rounded-lg mb-3">
+                    {addError}
+                  </p>
+                )}
                 <div className="space-y-2">
-                  {deptShares.map((s) => (
-                    <Link
-                      key={s.code}
-                      href="/courses"
+                  {pendingShares.map((s) => (
+                    <div
+                      key={s.id}
                       className="flex items-center gap-3 p-3.5 rounded-2xl bg-card border border-border"
                     >
-                      <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary font-bold text-xs">
-                        {s.code.split(" ")[0].slice(0, 4)}
+                      <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary font-bold text-xs shrink-0">
+                        {(s.course_code || s.code_normalized || "?").split(" ")[0].slice(0, 4)}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm">{s.code}</p>
+                        <p className="font-semibold text-sm truncate">{s.material_title}</p>
                         <p className="text-xs text-gray-500 truncate">
-                          {s.title ? `${s.title} · ` : ""}
-                          {s.count} shared note{s.count === 1 ? "" : "s"}
+                          {s.course_code}
+                          {s.course_title ? ` · ${s.course_title}` : ""}
+                          {" · "}Shared by {s.sharer_name}
                         </p>
                       </div>
-                      <span className="text-xs font-medium text-primary">Open</span>
-                    </Link>
+                      <Button
+                        size="sm"
+                        className="shrink-0 h-9 px-3 text-xs"
+                        disabled={addingId === s.id}
+                        onClick={() => addSharedFromHome(s)}
+                      >
+                        {addingId === s.id ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          "Add"
+                        )}
+                      </Button>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -323,7 +373,6 @@ export default function HomePage() {
                 See all my courses →
               </Link>
             </div>
-
           </>
         )}
       </div>
