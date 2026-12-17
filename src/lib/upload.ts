@@ -1,104 +1,56 @@
-// Uploads a file to Supabase Storage and reports progress (0 to 100).
-// Uses XHR so we can show a progress bar. Body must be the raw File —
-// FormData breaks Supabase Storage and often shows up as a fake "network" error.
+// Upload a file to Supabase Storage using the official client.
+// (Custom XHR/FormData was causing false "network" errors on mobile.)
 
-export function uploadToStorage(options: {
+import { createClient } from "@/lib/supabase/client"
+
+export async function uploadToStorage(options: {
   bucket: string
   path: string
   file: File
-  accessToken: string
+  /** Optional — kept for call-site compatibility; not required anymore */
+  accessToken?: string
   onProgress: (percent: number) => void
 }): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  const supabase = createClient()
 
-    if (!supabaseUrl || !anonKey) {
-      reject(new Error("App is missing storage settings. Please contact support."))
-      return
-    }
+  // supabase-js does not expose byte progress; show a moving bar so the UI does not look frozen
+  options.onProgress(8)
+  let fake = 8
+  const timer = setInterval(() => {
+    fake = Math.min(88, fake + 7)
+    options.onProgress(fake)
+  }, 350)
 
-    // Encode each path segment, keep slashes between folders
-    const safePath = options.path
-      .split("/")
-      .map((part) => encodeURIComponent(part))
-      .join("/")
+  try {
+    const { error } = await supabase.storage.from(options.bucket).upload(options.path, options.file, {
+      cacheControl: "3600",
+      upsert: false,
+      contentType: options.file.type || "application/octet-stream",
+    })
 
-    const url = `${supabaseUrl}/storage/v1/object/${options.bucket}/${safePath}`
+    clearInterval(timer)
 
-    const xhr = new XMLHttpRequest()
-    xhr.open("POST", url)
-    xhr.setRequestHeader("Authorization", `Bearer ${options.accessToken}`)
-    xhr.setRequestHeader("apikey", anonKey)
-    xhr.setRequestHeader("x-upsert", "false")
-    // Raw file body — required by Supabase Storage REST API
-    xhr.setRequestHeader(
-      "Content-Type",
-      options.file.type || "application/octet-stream"
-    )
-    // Helps some mobile browsers / proxies
-    xhr.setRequestHeader("x-client-info", "studybuddy-web")
-
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        // Cap at 99 until the server answers
-        options.onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)))
+    if (error) {
+      const msg = (error.message || "").toLowerCase()
+      if (msg.includes("bucket") || msg.includes("not found")) {
+        throw new Error("Storage bucket is missing. Create a private bucket named “materials” in Supabase.")
       }
-    }
-
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        options.onProgress(100)
-        resolve()
-        return
+      if (msg.includes("policy") || msg.includes("row-level") || msg.includes("denied") || msg.includes("jwt")) {
+        throw new Error("Upload blocked by storage permission. Log out, log in again, or fix storage policies.")
       }
-
-      let message = "Upload failed"
-      try {
-        const parsed = JSON.parse(xhr.responseText)
-        message =
-          parsed.message ||
-          parsed.error ||
-          parsed.msg ||
-          message
-      } catch {
-        if (xhr.responseText) message = xhr.responseText.slice(0, 180)
+      if (msg.includes("payload") || msg.includes("too large") || msg.includes("maximum")) {
+        throw new Error("This file is too large. Use a file under 12 MB.")
       }
-
-      // Friendlier messages for common Supabase cases
-      const lower = String(message).toLowerCase()
-      if (xhr.status === 400 && lower.includes("bucket")) {
-        message = "Storage is not set up yet (missing bucket). Please contact the developer."
-      } else if (xhr.status === 403 || xhr.status === 401) {
-        message = "You do not have permission to upload. Try logging out and back in."
-      } else if (xhr.status === 409 || lower.includes("already exists") || lower.includes("duplicate")) {
-        message = "A file with this name is already uploading. Try again in a moment."
-      } else if (xhr.status === 413 || lower.includes("too large") || lower.includes("payload")) {
-        message = "This file is too large. Use a file under 12 MB."
-      } else if (xhr.status >= 500) {
-        message = "Storage server error. Please try again in a minute."
+      if (msg.includes("duplicate") || msg.includes("already exists")) {
+        throw new Error("That file path already exists. Try uploading again.")
       }
-
-      reject(new Error(message))
+      throw new Error(error.message || "Upload failed")
     }
 
-    xhr.onerror = () => {
-      // onerror often means CORS, blocked request, or mixed content — not always offline internet
-      reject(
-        new Error(
-          "Could not reach storage. Check your connection, or try again on another network (Wi‑Fi/data)."
-        )
-      )
-    }
-
-    xhr.ontimeout = () => {
-      reject(new Error("Upload timed out. Try a smaller file or a stronger network."))
-    }
-
-    // 2 minutes — large PDFs on slow mobile data
-    xhr.timeout = 120000
-
-    // Send the file bytes directly (NOT FormData)
-    xhr.send(options.file)
-  })
+    options.onProgress(100)
+  } catch (err) {
+    clearInterval(timer)
+    if (err instanceof Error) throw err
+    throw new Error("Upload failed. Please try again.")
+  }
 }
