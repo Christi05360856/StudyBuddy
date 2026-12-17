@@ -134,6 +134,7 @@ export default function CourseDetailPage() {
   const [sharing, setSharing] = useState(false)
   const [shareMsg, setShareMsg] = useState<string | null>(null)
   const [blockedShare, setBlockedShare] = useState<SharedMaterialRow | null>(null)
+  const [addingSharedId, setAddingSharedId] = useState<string | null>(null)
 
   const supabase = createClient()
 
@@ -541,22 +542,31 @@ export default function CourseDetailPage() {
   }
 
   const addSharedNote = async (row: SharedMaterialRow) => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user || !course) return
-
-    const { error } = await supabase.from("added_shared_materials").insert({
-      user_id: user.id,
-      shared_material_id: row.id,
-      course_id: course.id,
-    })
-    if (error && error.code !== "23505") {
-      setErrorMsg("Could not add this note. Try again.")
-      return
+    if (!course) return
+    setAddingSharedId(row.id)
+    setErrorMsg(null)
+    try {
+      // Copies material + questions + tutor notes into THIS course (no AI)
+      const { data: newId, error } = await supabase.rpc("add_shared_material_to_course", {
+        p_shared_id: row.id,
+        p_course_id: course.id,
+      })
+      if (error) {
+        console.error(error)
+        setErrorMsg(error.message || "Could not add this note. Try again.")
+        return
+      }
+      setAddedSharedIds((prev) => new Set(prev).add(row.id))
+      setBlockedShare(null)
+      await load()
+      // Optional: jump to notes so the student sees it
+      setTab("notes")
+      if (newId) {
+        // no-op: load() already lists it under Notes + Quizzes
+      }
+    } finally {
+      setAddingSharedId(null)
     }
-    setAddedSharedIds((prev) => new Set(prev).add(row.id))
-    setBlockedShare(null)
   }
 
 
@@ -931,7 +941,7 @@ export default function CourseDetailPage() {
               <div className="pt-4 space-y-3">
                 <h3 className="text-sm font-semibold text-foreground">From your department</h3>
                 <p className="text-xs text-gray-500">
-                  Add these for {course?.code} — no AI cost. After you add, they show under Quizzes.
+                  Add these for {course?.code} — no AI cost. They appear under Notes and Quizzes with tutor ready.
                 </p>
                 {deptShared
                   .filter(
@@ -941,8 +951,13 @@ export default function CourseDetailPage() {
                     <div key={row.id} className="p-4 rounded-2xl bg-card border border-border space-y-2">
                       <p className="font-medium truncate">{row.material_title}</p>
                       <p className="text-xs text-gray-500">Shared by {row.sharer_name}</p>
-                      <Button size="sm" className="w-full text-xs h-9" onClick={() => addSharedNote(row)}>
-                        Add note
+                      <Button
+                        size="sm"
+                        className="w-full text-xs h-9"
+                        disabled={addingSharedId === row.id}
+                        onClick={() => addSharedNote(row)}
+                      >
+                        {addingSharedId === row.id ? "Adding…" : "Add note"}
                       </Button>
                     </div>
                   ))}
@@ -1167,9 +1182,10 @@ export default function CourseDetailPage() {
               </Button>
               <Button
                 className="flex-1"
+                disabled={!!addingSharedId}
                 onClick={() => addSharedNote(blockedShare)}
               >
-                Add shared
+                {addingSharedId ? "Adding…" : "Add shared"}
               </Button>
             </div>
           </div>
