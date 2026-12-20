@@ -4,12 +4,13 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { cn } from "@/lib/utils"
-import { Home, BookOpen, Sparkles, BarChart3, User } from "lucide-react"
+import { Home, BookOpen, Sparkles, Trophy, BarChart3, User } from "lucide-react"
 
 const links = [
   { href: "/home", label: "Home", icon: Home, tour: "nav-home" },
   { href: "/courses", label: "Courses", icon: BookOpen, tour: "nav-courses" },
   { href: "/tutor", label: "AI Tutor", icon: Sparkles, tour: "nav-tutor" },
+  { href: "/ranks", label: "Ranks", icon: Trophy, tour: "nav-ranks" },
   { href: "/progress", label: "Progress", icon: BarChart3, tour: "nav-progress" },
 ]
 
@@ -42,12 +43,12 @@ export function BottomNav() {
               href={href}
               data-tour={tour}
               className={cn(
-                "flex-1 flex flex-col items-center justify-center gap-1 text-xs font-medium transition-colors",
+                "flex-1 flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors sm:text-xs",
                 "lg:flex-none lg:flex-row lg:justify-start lg:gap-3 lg:text-sm lg:px-3 lg:py-2.5 lg:rounded-xl",
                 active ? "text-primary lg:bg-primary/10" : "text-gray-400 lg:hover:bg-muted"
               )}
             >
-              <Icon size={22} strokeWidth={active ? 2.5 : 2} />
+              <Icon size={20} strokeWidth={active ? 2.5 : 2} className="lg:w-[22px] lg:h-[22px]" />
               <span>{label}</span>
             </Link>
           )
