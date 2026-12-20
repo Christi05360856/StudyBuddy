@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button"
 import { createClient } from "@/lib/supabase/client"
 import { APP_VERSION, APP_BRAND } from "@/lib/app-info"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { computeBadges, type Badge } from "@/lib/badges"
+import { BadgeRow } from "@/components/badge-row"
 
 type ProfileData = {
   full_name: string
@@ -45,6 +47,7 @@ export default function ProfilePage() {
   const [email, setEmail] = useState("")
   const [loading, setLoading] = useState(true)
   const [signingOut, setSigningOut] = useState(false)
+  const [badges, setBadges] = useState<Badge[]>([])
 
   useEffect(() => {
     const load = async () => {
@@ -58,16 +61,22 @@ export default function ProfilePage() {
 
       setEmail(user.email ?? "")
 
-      const { data } = await supabase
-        .from("profiles")
-        .select("full_name, institution, department, level, created_at")
-        .eq("id", user.id)
-        .single()
+      const [{ data }, daysRes] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("full_name, institution, department, level, created_at")
+          .eq("id", user.id)
+          .single(),
+        supabase.from("study_days").select("day").eq("user_id", user.id),
+      ])
 
       if (data) {
         const savedDept = data.department === "Other" ? null : data.department
         setProfile({ ...data, department: savedDept })
       }
+
+      const days = (daysRes.data ?? []).map((r) => r.day as string)
+      setBadges(computeBadges(days))
       setLoading(false)
     }
     load()
@@ -121,12 +130,13 @@ export default function ProfilePage() {
               <Row label="App version" value={APP_VERSION} />
             </div>
 
+            <BadgeRow badges={badges} />
+
             <div className="rounded-2xl border border-border bg-card p-4 mb-4 space-y-3">
               <p className="text-sm font-medium">Appearance</p>
               <ThemeToggle />
             </div>
 
-            {/* About / credits */}
             <div className="rounded-2xl border border-border bg-card p-4 mb-4 space-y-3">
               <p className="text-sm font-medium">About</p>
               <p className="text-sm text-foreground">{APP_BRAND.byline}</p>
