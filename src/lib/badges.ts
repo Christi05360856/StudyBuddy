@@ -13,6 +13,9 @@ export type Badge = {
   title: string
   description: string
   earned: boolean
+  /** Progress towards the badge, e.g. 3 of 7 days */
+  current: number
+  target: number
 }
 
 export function computeBadges(studyDays: string[]): Badge[] {
@@ -26,24 +29,32 @@ export function computeBadges(studyDays: string[]): Badge[] {
       title: "First step",
       description: "Logged your first study day",
       earned: total >= 1,
+      current: Math.min(total, 1),
+      target: 1,
     },
     {
       id: "consistent",
       title: "Consistent",
       description: "7 study days in total",
       earned: total >= 7,
+      current: Math.min(total, 7),
+      target: 7,
     },
     {
       id: "dedicated",
       title: "Dedicated",
       description: "30 study days in total",
       earned: total >= 30,
+      current: Math.min(total, 30),
+      target: 30,
     },
     {
       id: "on_fire",
       title: "On fire",
       description: "7-day streak",
       earned: streak >= 7,
+      current: Math.min(streak, 7),
+      target: 7,
     },
   ]
 }
