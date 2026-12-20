@@ -9,6 +9,7 @@ import { Flag, Loader2, Minus, Plus, Timer } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
 import { LAST_RESULT_KEY, type LastResult, type ReviewItem } from "@/lib/quiz-review"
 import { buildAttemptPaper, type QuizQuestion } from "@/lib/quiz-shuffle"
+import { StudySessionTracker } from "@/components/study-session-tracker"
 
 type Question = {
   id: string
@@ -550,8 +551,9 @@ function QuizContent() {
     })
   }
 
-  return (
+    return (
     <div className="min-h-screen bg-background flex flex-col">
+      <StudySessionTracker source="quiz" enabled={started && !finished} />
       <div className="px-5 pt-6 pb-4 border-b border-border">
         <div className="max-w-lg mx-auto">
           <div className="flex items-center justify-between mb-3">
