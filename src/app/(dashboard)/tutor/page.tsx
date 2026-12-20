@@ -11,6 +11,7 @@ import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { HeadphonesButton } from "@/components/music/headphones-button"
 import { StudySessionTracker } from "@/components/study-session-tracker"
+import { ReflectionSheet } from "@/components/reflection-sheet"
 import {
   EvaluationCard,
   UnderstandingCheckCard,
@@ -392,6 +393,7 @@ function TutorContent() {
   const [materialFileLabel, setMaterialFileLabel] = useState<string>("Lecture note")
   const [loadingTopics, setLoadingTopics] = useState(false)
   const [phase, setPhase] = useState<"topics" | "chat">("topics")
+  const [showReflection, setShowReflection] = useState(false)
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -842,7 +844,8 @@ function TutorContent() {
         return next
       })
     }
-    leaveToTopics()
+    // Show short "what stuck?" sheet; leave topics after Skip/Save
+    setShowReflection(true)
   }
 
   const send = async (preset?: string) => {
@@ -1358,6 +1361,15 @@ function TutorContent() {
         </main>
       </div>
       <BottomNav />
+      <ReflectionSheet
+        open={showReflection}
+        materialId={materialId}
+        topic={activeTopic}
+        onClose={() => {
+          setShowReflection(false)
+          leaveToTopics()
+        }}
+      />
     </div>
   )
 }
