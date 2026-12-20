@@ -87,18 +87,31 @@ export default function HomePage() {
     ])
 
     if (profileRes.data?.full_name) setFullName(profileRes.data.full_name)
-    if (coursesRes.data) setCourses(coursesRes.data)
-    if (notesRes.data) setNotes(notesRes.data)
+    const myCourses = coursesRes.data ?? []
+    const myNotes = notesRes.data ?? []
+    if (coursesRes.data) setCourses(myCourses)
+    if (notesRes.data) setNotes(myNotes)
 
     const days = (daysRes.data ?? []).map((r) => r.day as string)
     setAllStudyDays(days)
     setStreak(computeStreak(days))
 
-    setAddedSharedIds(
-      new Set((addedRes.data || []).map((a: { shared_material_id: string }) => a.shared_material_id))
+    const addedIds = new Set(
+      (addedRes.data || []).map((a: { shared_material_id: string }) => a.shared_material_id)
     )
+    setAddedSharedIds(addedIds)
 
-    // Week minutes (best-effort; table may not exist yet)
+    // Fingerprints of notes the student already owns (course code + title)
+    const courseCodeById = new Map(myCourses.map((c) => [c.id, c.code]))
+    const ownedKeys = new Set<string>()
+    for (const n of myNotes) {
+      const code = courseCodeById.get(n.course_id) || ""
+      const codeNorm = code.replace(/\s+/g, "").toUpperCase()
+      const titleKey = (n.title || "").toLowerCase().replace(/\s+/g, " ").trim()
+      if (codeNorm && titleKey) ownedKeys.add(`${codeNorm}|${titleKey}`)
+    }
+
+    // Week minutes (best-effort)
     const today = lagosToday()
     const week = last7DaysIncludingToday(today)
     try {
@@ -116,7 +129,6 @@ export default function HomePage() {
       setWeekSeconds(0)
     }
 
-    // Rank snippet (optional)
     try {
       const { data: board } = await supabase.rpc("department_leaderboard", { p_days: 30 })
       if (Array.isArray(board) && board.length > 0) {
@@ -135,9 +147,42 @@ export default function HomePage() {
         .eq("institution", profileRes.data.institution)
         .eq("department", profileRes.data.department)
         .order("created_at", { ascending: false })
-        .limit(30)
+        .limit(80)
 
-      setDeptSharedNotes((shared as SharedMaterialRow[]) || [])
+      const rows = (shared as SharedMaterialRow[]) || []
+
+      // 1) Drop notes I shared myself
+      // 2) Drop notes I already tapped Add on
+      // 3) Drop notes I already own (same course code + title)
+      // 4) One card per unique content (content_key, or code+title fallback)
+      const seenContent = new Set<string>()
+      const cleaned: SharedMaterialRow[] = []
+
+      for (const row of rows) {
+        if (row.user_id === user.id) continue
+        if (addedIds.has(row.id)) continue
+
+        const codeNorm = (row.code_normalized || row.course_code || "")
+          .replace(/\s+/g, "")
+          .toUpperCase()
+        const titleKey = (row.material_title || "")
+          .toLowerCase()
+          .replace(/\s+/g, " ")
+          .trim()
+        const ownKey = `${codeNorm}|${titleKey}`
+        if (ownedKeys.has(ownKey)) continue
+
+        const contentKey =
+          (row.content_key && String(row.content_key)) || ownKey
+        if (seenContent.has(contentKey)) continue
+        seenContent.add(contentKey)
+
+        cleaned.push(row)
+      }
+
+      setDeptSharedNotes(cleaned.slice(0, 20))
+    } else {
+      setDeptSharedNotes([])
     }
 
     setLoading(false)
