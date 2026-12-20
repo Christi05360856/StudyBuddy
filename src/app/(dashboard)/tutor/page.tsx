@@ -10,6 +10,7 @@ import { Send, ArrowLeft, Check, Folder, FolderOpen, ChevronDown, FileText } fro
 import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { HeadphonesButton } from "@/components/music/headphones-button"
+import { StudySessionTracker } from "@/components/study-session-tracker"
 import {
   EvaluationCard,
   UnderstandingCheckCard,
@@ -1117,8 +1118,9 @@ function TutorContent() {
     ? Math.min(completedCount, totalTopics)
     : Math.min(completedCount, totalTopics)
 
-  return (
+    return (
     <div className="min-h-screen pb-24 flex flex-col bg-background">
+      <StudySessionTracker source="tutor" />
       {isTouch && keyboardOpen && (
         <style>{`[data-app-nav]{display:none !important}`}</style>
       )}
