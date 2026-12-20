@@ -126,3 +126,130 @@ html {
     transform: translateY(0);
   }
 }
+
+/* =====================================================================
+   Rank + Profile motion & surfaces
+   Everything here is prefixed sb- so it cannot touch other pages.
+   Motion is switched off for people who ask for reduced motion (bottom).
+   ===================================================================== */
+
+@keyframes sb-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes sb-pop {
+  0%   { opacity: 0; transform: scale(0.6) translateY(10px); }
+  70%  { opacity: 1; transform: scale(1.06) translateY(0); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes sb-grow {
+  from { transform: scaleY(0); }
+  to   { transform: scaleY(1); }
+}
+@keyframes sb-fill {
+  from { transform: scaleX(0); }
+  to   { transform: scaleX(1); }
+}
+@keyframes sb-float {
+  0%, 100% { transform: translateY(0) rotate(-6deg); }
+  50%      { transform: translateY(-4px) rotate(4deg); }
+}
+@keyframes sb-twinkle {
+  0%, 100% { opacity: 0.1; transform: scale(0.5) rotate(0deg); }
+  50%      { opacity: 1;   transform: scale(1) rotate(20deg); }
+}
+@keyframes sb-live {
+  0%   { box-shadow: 0 0 0 0 rgba(55, 178, 77, 0.55); }
+  100% { box-shadow: 0 0 0 8px rgba(55, 178, 77, 0); }
+}
+@keyframes sb-flash-up {
+  0%   { box-shadow: inset 0 0 0 2px rgba(55, 178, 77, 0); }
+  18%  { box-shadow: inset 0 0 0 2px rgba(55, 178, 77, 0.85), 0 0 22px rgba(55, 178, 77, 0.28); }
+  100% { box-shadow: inset 0 0 0 2px rgba(55, 178, 77, 0); }
+}
+@keyframes sb-flash-down {
+  0%   { box-shadow: inset 0 0 0 2px rgba(224, 49, 49, 0); }
+  18%  { box-shadow: inset 0 0 0 2px rgba(224, 49, 49, 0.8), 0 0 22px rgba(224, 49, 49, 0.22); }
+  100% { box-shadow: inset 0 0 0 2px rgba(224, 49, 49, 0); }
+}
+@keyframes sb-shine {
+  0%   { transform: translateX(-130%) skewX(-20deg); }
+  55%, 100% { transform: translateX(330%) skewX(-20deg); }
+}
+@keyframes sb-ring {
+  from { stroke-dashoffset: var(--ring-len); }
+  to   { stroke-dashoffset: var(--ring-off); }
+}
+@keyframes sb-drift {
+  0%, 100% { transform: translate(0, 0); }
+  50%      { transform: translate(10px, -8px); }
+}
+
+.sb-rise   { animation: sb-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--d, 0ms); }
+.sb-pop    { animation: sb-pop 0.65s cubic-bezier(0.34, 1.4, 0.64, 1) both; animation-delay: var(--d, 0ms); }
+.sb-grow   { animation: sb-grow 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--d, 0ms); transform-origin: bottom; }
+.sb-fill   { animation: sb-fill 1s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--d, 0ms); transform-origin: left; }
+.sb-float  { animation: sb-float 3.2s ease-in-out infinite; }
+.sb-twinkle { animation: sb-twinkle 2.6s ease-in-out infinite; animation-delay: var(--d, 0ms); }
+.sb-live   { animation: sb-live 1.8s ease-out infinite; }
+.sb-flash-up   { animation: sb-flash-up 2.4s ease-out both; }
+.sb-flash-down { animation: sb-flash-down 2.4s ease-out both; }
+.sb-drift  { animation: sb-drift 9s ease-in-out infinite; }
+.sb-ring   { animation: sb-ring 1.4s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both; }
+
+/* Leaderboard rows slide to their new spot when the order changes */
+.sb-glide {
+  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+/* Light sweep across earned badges */
+.sb-shine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent);
+  animation: sb-shine 4.2s ease-in-out infinite;
+  animation-delay: var(--d, 0ms);
+}
+
+/* Blue-to-violet hero used by "Your place" and the profile cover */
+.sb-hero {
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(255, 255, 255, 0.2), transparent 55%),
+    linear-gradient(135deg, #3b5bdb 0%, #5f3dc4 100%);
+}
+:root[data-theme="dark"] .sb-hero {
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(255, 255, 255, 0.12), transparent 55%),
+    linear-gradient(135deg, #364fc7 0%, #4a2fa3 100%);
+}
+.sb-cover {
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.28) 1.2px, transparent 1.6px),
+    radial-gradient(90% 120% at 100% 0%, rgba(255, 255, 255, 0.22), transparent 60%),
+    linear-gradient(120deg, #3b5bdb 0%, #5f3dc4 55%, #9c36b5 100%);
+  background-size: 16px 16px, auto, auto;
+}
+:root[data-theme="dark"] .sb-cover {
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.16) 1.2px, transparent 1.6px),
+    radial-gradient(90% 120% at 100% 0%, rgba(255, 255, 255, 0.12), transparent 60%),
+    linear-gradient(120deg, #2f45b0 0%, #44299a 55%, #7a2a8f 100%);
+}
+
+/* Warm spotlight behind the podium */
+.sb-spot {
+  background: radial-gradient(70% 65% at 50% 0%, rgba(252, 196, 25, 0.2), transparent 72%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sb-rise, .sb-pop, .sb-grow, .sb-fill, .sb-float, .sb-twinkle, .sb-live,
+  .sb-flash-up, .sb-flash-down, .sb-drift, .sb-ring, .sb-shine {
+    animation: none !important;
+  }
+  .sb-glide { transition: none !important; }
+  .sb-ring { stroke-dashoffset: var(--ring-off) !important; }
+}
