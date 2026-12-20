@@ -8,10 +8,13 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
 import { computeStreak, daysUntil, lagosToday } from "@/lib/streak"
+import { last7DaysIncludingToday } from "@/lib/badges"
 import { cn } from "@/lib/utils"
 import { ListPageSkeleton } from "@/components/ui/skeleton"
 import { HeadphonesButton } from "@/components/music/headphones-button"
 import { Button } from "@/components/ui/button"
+import { ComebackCard } from "@/components/comeback-card"
+import { WeeklyRecap } from "@/components/weekly-recap"
 import type { SharedMaterialRow } from "@/lib/share"
 
 type Course = {
@@ -44,6 +47,10 @@ export default function HomePage() {
   const [search, setSearch] = useState("")
   const [loading, setLoading] = useState(true)
   const [streak, setStreak] = useState(0)
+  const [allStudyDays, setAllStudyDays] = useState<string[]>([])
+  const [weekSeconds, setWeekSeconds] = useState(0)
+  const [myRank, setMyRank] = useState<number | null>(null)
+  const [rankMembers, setRankMembers] = useState<number | null>(null)
   const [deptSharedNotes, setDeptSharedNotes] = useState<SharedMaterialRow[]>([])
   const [addedSharedIds, setAddedSharedIds] = useState<Set<string>>(new Set())
   const [addingId, setAddingId] = useState<string | null>(null)
@@ -84,13 +91,43 @@ export default function HomePage() {
     if (notesRes.data) setNotes(notesRes.data)
 
     const days = (daysRes.data ?? []).map((r) => r.day as string)
+    setAllStudyDays(days)
     setStreak(computeStreak(days))
 
     setAddedSharedIds(
       new Set((addedRes.data || []).map((a: { shared_material_id: string }) => a.shared_material_id))
     )
 
-    // Individual shared notes for this department (not only course groups)
+    // Week minutes (best-effort; table may not exist yet)
+    const today = lagosToday()
+    const week = last7DaysIncludingToday(today)
+    try {
+      const { data: stats } = await supabase
+        .from("study_day_stats")
+        .select("day, active_seconds")
+        .eq("user_id", user.id)
+        .in("day", week)
+      const secs = (stats ?? []).reduce(
+        (s, r) => s + (Number((r as { active_seconds: number }).active_seconds) || 0),
+        0
+      )
+      setWeekSeconds(secs)
+    } catch {
+      setWeekSeconds(0)
+    }
+
+    // Rank snippet (optional)
+    try {
+      const { data: board } = await supabase.rpc("department_leaderboard", { p_days: 30 })
+      if (Array.isArray(board) && board.length > 0) {
+        setRankMembers(board.length)
+        const idx = board.findIndex((r: { is_me?: boolean }) => r.is_me)
+        setMyRank(idx >= 0 ? idx + 1 : null)
+      }
+    } catch {
+      // ranks SQL not run yet
+    }
+
     if (profileRes.data?.institution && profileRes.data?.department) {
       const { data: shared } = await supabase
         .from("shared_materials")
@@ -115,7 +152,6 @@ export default function HomePage() {
     setAddingId(row.id)
     setAddError(null)
     try {
-      // No course_id → function creates the course if needed
       const { data: newMaterialId, error } = await supabase.rpc("add_shared_material_to_course", {
         p_shared_id: row.id,
         p_course_id: null,
@@ -127,7 +163,6 @@ export default function HomePage() {
       }
       setAddedSharedIds((prev) => new Set(prev).add(row.id))
       await load()
-      // Open the course that now holds the note
       if (newMaterialId) {
         const { data: mat } = await supabase
           .from("materials")
@@ -155,9 +190,11 @@ export default function HomePage() {
   const greeting =
     lagosHour < 12 ? "Good morning" : lagosHour < 17 ? "Good afternoon" : "Good evening"
 
-  const notesCount = (courseId: string) => notes.filter((n) => n.course_id === courseId).length
-
   const today = lagosToday()
+  const weekSet = new Set(last7DaysIncludingToday(today))
+  const studyDaysThisWeek = allStudyDays.filter((d) => weekSet.has(d)).length
+  const showComeback = !loading && streak === 0 && allStudyDays.length > 0 && !allStudyDays.includes(today)
+
   const withDate = courses.filter((c) => c.assessment_date)
   const upcoming = withDate
     .filter((c) => (c.assessment_date as string) >= today)
@@ -172,6 +209,10 @@ export default function HomePage() {
   const matchedNotes = notes.filter((n) => n.title.toLowerCase().includes(query))
 
   const pendingShares = deptSharedNotes.filter((r) => !addedSharedIds.has(r.id))
+  const continueHref =
+    notes.find((n) => n.status === "ready" || !n.status)?.course_id != null
+      ? `/courses/${notes.find((n) => n.status === "ready" || !n.status)!.course_id}`
+      : "/courses"
 
   return (
     <div className="min-h-screen pb-24">
@@ -234,6 +275,19 @@ export default function HomePage() {
               </div>
             )}
           </div>
+        )}
+
+        {!loading && (
+          <ComebackCard show={showComeback} href={continueHref} />
+        )}
+
+        {!loading && (
+          <WeeklyRecap
+            studyDaysThisWeek={studyDaysThisWeek}
+            activeSecondsThisWeek={weekSeconds}
+            rank={myRank}
+            memberCount={rankMembers}
+          />
         )}
 
         {!loading && (() => {
