@@ -7,6 +7,8 @@ import { Loader2, RotateCcw, Check, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { BottomNav } from "@/components/bottom-nav"
 import { BackButton } from "@/components/back-button"
+import { StudySessionTracker } from "@/components/study-session-tracker"
+import { useMarkStudied } from "@/hooks/use-mark-studied"
 import { createClient } from "@/lib/supabase/client"
 import { lagosToday } from "@/lib/streak"
 import { cn } from "@/lib/utils"
@@ -29,6 +31,7 @@ function FlashcardsContent() {
   const supabase = createClient()
 
   const materialId = searchParams.get("material") || ""
+  useMarkStudied(materialId)
   const courseId = searchParams.get("course") || ""
 
   const [loading, setLoading] = useState(true)
@@ -236,6 +239,7 @@ function FlashcardsContent() {
 
   return (
     <div className="min-h-screen pb-24">
+      <StudySessionTracker source="flashcards" />
       <div className="max-w-lg mx-auto px-5 pt-6">
         {/* Header */}
         <div className="flex items-center gap-3 mb-3">
