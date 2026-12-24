@@ -208,13 +208,15 @@ export function TutorBubble({
   return (
     <div
       className={cn(
-        "flex flex-col max-w-[min(100%,22rem)] sm:max-w-[min(100%,28rem)]",
+        "flex flex-col min-w-0 max-w-[min(100%,22rem)] sm:max-w-[min(100%,28rem)]",
         isUser ? "ml-auto items-end" : "items-start"
       )}
     >
       <div
         className={cn(
-          "px-3.5 py-2.5 text-sm leading-relaxed shadow-sm relative",
+          // min-w-0 + max-w-full: without these the bubble grows to the longest line of code and
+          // pushes the whole page wider than the phone screen
+          "px-3.5 py-2.5 text-sm leading-relaxed shadow-sm relative min-w-0 max-w-full",
           isUser
             ? "bg-primary text-white rounded-2xl rounded-br-md whitespace-pre-wrap"
             : "bg-card border border-border text-foreground rounded-2xl rounded-bl-md"
