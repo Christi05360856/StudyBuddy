@@ -7,6 +7,8 @@ import { createClient } from "@/lib/supabase/client"
 import { ArrowLeft, Loader2, Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { getExtension } from "@/lib/file-types"
+import { StudySessionTracker } from "@/components/study-session-tracker"
+import { useMarkStudied } from "@/hooks/use-mark-studied"
 
 /**
  * Reads study notes INSIDE the app.
@@ -180,6 +182,7 @@ function PagesReader({ pages }: { pages: { page: number; text: string }[] }) {
 
 export default function MaterialReadPage() {
   const { id } = useParams<{ id: string }>()
+  useMarkStudied(id)
   const router = useRouter()
   const [title, setTitle] = useState("Reading")
   const [view, setView] = useState<View | null>(null)
@@ -293,6 +296,7 @@ export default function MaterialReadPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
+      <StudySessionTracker source="reading" />
       <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-md">
         <div className="max-w-3xl mx-auto px-4 h-14 flex items-center gap-3">
           <button
