@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/client"
 import { LAST_RESULT_KEY, type LastResult, type ReviewItem } from "@/lib/quiz-review"
 import { buildAttemptPaper, type QuizQuestion } from "@/lib/quiz-shuffle"
 import { StudySessionTracker } from "@/components/study-session-tracker"
+import { useMarkStudied } from "@/hooks/use-mark-studied"
 
 type Question = {
   id: string
@@ -40,6 +41,7 @@ function QuizContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const materialId = searchParams.get("material")
+  useMarkStudied(materialId)
   const type = searchParams.get("type") || "test"
   // When set, the quiz only uses the questions the student got wrong or skipped in that attempt
   const retryAttemptId = searchParams.get("retry")
