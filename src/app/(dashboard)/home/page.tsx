@@ -15,7 +15,9 @@ import { HeadphonesButton } from "@/components/music/headphones-button"
 import { Button } from "@/components/ui/button"
 import { ComebackCard } from "@/components/comeback-card"
 import { WeeklyRecap } from "@/components/weekly-recap"
+import { StudyClockMini } from "@/components/study-clock"
 import type { SharedMaterialRow } from "@/lib/share"
+import { readLastStudied, timeAgo } from "@/lib/last-studied"
 
 type Course = {
   id: string
@@ -55,6 +57,8 @@ export default function HomePage() {
   const [addedSharedIds, setAddedSharedIds] = useState<Set<string>>(new Set())
   const [addingId, setAddingId] = useState<string | null>(null)
   const [addError, setAddError] = useState<string | null>(null)
+  // the note the student studied most recently, and when
+  const [lastStudied, setLastStudied] = useState<{ materialId: string; at: number } | null>(null)
   const supabase = createClient()
 
   const load = async () => {
@@ -109,6 +113,25 @@ export default function HomePage() {
       const codeNorm = code.replace(/\s+/g, "").toUpperCase()
       const titleKey = (n.title || "").toLowerCase().replace(/\s+/g, " ").trim()
       if (codeNorm && titleKey) ownedKeys.add(`${codeNorm}|${titleKey}`)
+    }
+
+    // Last studied note: the newest of "opened on this device" and "my latest quiz" (works across devices)
+    try {
+      let best = readLastStudied()
+      const { data: lastQuiz } = await supabase
+        .from("quiz_attempts")
+        .select("material_id, created_at")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+      const q = lastQuiz?.[0] as { material_id: string; created_at: string } | undefined
+      if (q) {
+        const at = new Date(q.created_at).getTime()
+        if (!best || at > best.at) best = { materialId: q.material_id, at }
+      }
+      setLastStudied(best)
+    } catch {
+      setLastStudied(null)
     }
 
     // Week minutes (best-effort)
@@ -254,9 +277,14 @@ export default function HomePage() {
   const matchedNotes = notes.filter((n) => n.title.toLowerCase().includes(query))
 
   const pendingShares = deptSharedNotes.filter((r) => !addedSharedIds.has(r.id))
-  const continueHref =
-    notes.find((n) => n.status === "ready" || !n.status)?.course_id != null
-      ? `/courses/${notes.find((n) => n.status === "ready" || !n.status)!.course_id}`
+  // Continue studying: the note studied last (if it still exists and is ready), otherwise the newest ready note
+  const readyNotes = notes.filter((n) => n.status === "ready" || !n.status)
+  const studiedNote = lastStudied ? readyNotes.find((n) => n.id === lastStudied.materialId) : undefined
+  const continueNote = studiedNote ?? readyNotes[0]
+  const continueHref = studiedNote
+    ? `/tutor?material=${studiedNote.id}`
+    : continueNote
+      ? `/courses/${continueNote.course_id}`
       : "/courses"
 
   return (
@@ -326,6 +354,8 @@ export default function HomePage() {
           <ComebackCard show={showComeback} href={continueHref} />
         )}
 
+        {!loading && <StudyClockMini className="mb-4" />}
+
         {!loading && (
           <WeeklyRecap
             studyDaysThisWeek={studyDaysThisWeek}
@@ -335,22 +365,26 @@ export default function HomePage() {
           />
         )}
 
-        {!loading && (() => {
-          const ready = notes.filter((n) => n.status === "ready" || !n.status)
-          const last = ready[0]
-          if (!last) return null
-          const course = courses.find((c) => c.id === last.course_id)
+        {!loading && continueNote && (() => {
+          const course = courses.find((c) => c.id === continueNote.course_id)
           return (
             <Link
-              href={`/courses/${last.course_id}`}
+              href={continueHref}
               className="block mb-6 rounded-2xl bg-primary text-white p-4 shadow-sm hover:bg-primary-hover transition-colors"
             >
-              <p className="text-xs text-white/75 mb-0.5">Continue studying</p>
-              <p className="font-semibold text-base leading-snug truncate">
+              <div className="flex items-center justify-between gap-3 mb-0.5">
+                <p className="text-xs text-white/75">
+                  {studiedNote && lastStudied ? "Continue where you stopped" : "Continue studying"}
+                </p>
+                {studiedNote && lastStudied && (
+                  <p className="text-[11px] text-white/70 shrink-0">{timeAgo(lastStudied.at)}</p>
+                )}
+              </div>
+              <p className="font-semibold text-base leading-snug truncate">{continueNote.title}</p>
+              <p className="text-sm text-white/80 mt-1 truncate">
                 {course ? `${course.code}` : "Your course"}
                 {course?.title ? ` · ${course.title}` : ""}
               </p>
-              <p className="text-sm text-white/80 mt-1 truncate">{last.title}</p>
             </Link>
           )
         })()}
