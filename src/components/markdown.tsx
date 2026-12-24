@@ -1,5 +1,6 @@
 // PATH: src/components/markdown.tsx
 import type { ReactNode } from "react"
+import { CodeBlock, OutputPanel } from "@/components/code-block"
 
 /**
  * A small Markdown reader for the AI Tutor's replies.
@@ -7,8 +8,26 @@ import type { ReactNode } from "react"
  * never see raw $ \frac{}{} $ noise.
  */
 
-/** Convert common LaTeX / $math$ into readable plain text. */
+/**
+ * Clean math, but leave code completely alone.
+ * Code (fenced blocks and `inline code`) is lifted out first and put back after,
+ * otherwise PHP variables like $sql and $result get treated as $math$ and lose their $.
+ */
 export function latexToReadable(input: string): string {
+  const stash: string[] = []
+  const keep = (m: string) => {
+    stash.push(m)
+    return `\u0000${stash.length - 1}\u0000`
+  }
+  const protectedText = input
+    .replace(/```[\s\S]*?(?:```|$)/g, keep) // fenced blocks (also one still being typed out)
+    .replace(/`[^`\n]+`/g, keep) // inline code
+  const cleaned = cleanMath(protectedText)
+  return cleaned.replace(/\u0000(\d+)\u0000/g, (_, n: string) => stash[Number(n)] ?? "")
+}
+
+/** Convert common LaTeX / $math$ into readable plain text. */
+function cleanMath(input: string): string {
   let s = input
 
   // Block and inline math delimiters → keep inner content
@@ -82,13 +101,13 @@ function inline(text: string): ReactNode[] {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       return (
         <strong key={i} className="font-semibold">
-          {part.slice(2, -2)}
+          {inline(part.slice(2, -2))}
         </strong>
       )
     }
     if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       return (
-        <code key={i} className="px-1 py-0.5 rounded bg-muted text-[13px] font-mono">
+        <code key={i} className="px-1 py-0.5 rounded bg-muted text-[13px] font-mono break-all">
           {part.slice(1, -1)}
         </code>
       )
@@ -105,6 +124,8 @@ function withBreaks(text: string): ReactNode[] {
     .split("\n")
     .flatMap((line, i) => (i === 0 ? [inline(line)] : [<br key={`br${i}`} />, inline(line)]))
 }
+
+const OUTPUT_LANGS = new Set(["output", "console", "result", "stdout", "terminal"])
 
 type ListItem = { indent: number; ordered: boolean; text: string }
 
@@ -225,18 +246,39 @@ export function Markdown({ text }: { text: string }) {
     }
 
     if (line.trim().startsWith("```")) {
+      const lang = line.trim().slice(3).trim().split(/\s+/)[0]?.toLowerCase() ?? ""
       const code: string[] = []
       i++
       while (i < lines.length && !lines[i].trim().startsWith("```")) {
         code.push(lines[i])
         i++
       }
-      i++
-      blocks.push(
-        <pre key={`c${i}`} className="overflow-x-auto rounded-xl bg-muted p-3 text-[13px] font-mono">
-          {code.join("\n")}
-        </pre>
-      )
+      i++ // closing fence
+
+      // A block tagged output / console / result right after a code block is its output
+      if (OUTPUT_LANGS.has(lang)) {
+        blocks.push(<OutputPanel key={`o${i}`} text={code.join("\n").replace(/\s+$/, "")} standalone />)
+        continue
+      }
+
+      let output: string | undefined
+      let j = i
+      while (j < lines.length && lines[j].trim() === "") j++
+      if (j < lines.length && lines[j].trim().startsWith("```")) {
+        const nextLang = lines[j].trim().slice(3).trim().split(/\s+/)[0]?.toLowerCase() ?? ""
+        if (OUTPUT_LANGS.has(nextLang)) {
+          const out: string[] = []
+          j++
+          while (j < lines.length && !lines[j].trim().startsWith("```")) {
+            out.push(lines[j])
+            j++
+          }
+          output = out.join("\n").replace(/\s+$/, "")
+          i = j + 1
+        }
+      }
+
+      blocks.push(<CodeBlock key={`c${i}`} code={code.join("\n").replace(/\s+$/, "")} lang={lang} output={output} />)
       continue
     }
 
@@ -332,5 +374,5 @@ export function Markdown({ text }: { text: string }) {
     )
   }
 
-  return <div className="space-y-2.5">{blocks}</div>
+  return <div className="min-w-0 max-w-full space-y-2.5 [overflow-wrap:anywhere]">{blocks}</div>
 }
