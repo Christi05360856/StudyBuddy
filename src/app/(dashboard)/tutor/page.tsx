@@ -11,6 +11,7 @@ import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { HeadphonesButton } from "@/components/music/headphones-button"
 import { StudySessionTracker } from "@/components/study-session-tracker"
+import { useMarkStudied } from "@/hooks/use-mark-studied"
 import { ReflectionSheet } from "@/components/reflection-sheet"
 import {
   EvaluationCard,
@@ -364,6 +365,7 @@ function TutorContent() {
   const searchParams = useSearchParams()
   const router = useRouter()
   const materialId = searchParams.get("material")
+  useMarkStudied(materialId)
 
   const [level, setLevel] = useState<LessonLevel>("standard")
   const [input, setInput] = useState("")
@@ -1202,7 +1204,7 @@ function TutorContent() {
             <LevelChips level={level} onChange={setLevel} disabled={loading} />
           </div>
 
-          <div className="flex-1 space-y-4 overflow-y-auto pb-4 min-h-[220px]">
+          <div className="flex-1 space-y-4 overflow-y-auto overflow-x-hidden pb-4 min-h-[220px]">
             {messages.length === 0 && !loading && (
               <div className="rounded-2xl border border-dashed border-border px-4 py-10 text-center text-sm text-gray-500">
                 Starting your lesson…
