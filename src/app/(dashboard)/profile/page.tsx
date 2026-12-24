@@ -11,6 +11,7 @@ import {
   Building2,
   CalendarDays,
   ChevronRight,
+  Clock,
   Compass,
   Flame,
   GraduationCap,
@@ -32,6 +33,11 @@ import { computeStreak } from "@/lib/streak"
 import { BadgeRow } from "@/components/badge-row"
 import { UserAvatar } from "@/components/user-avatar"
 import { useCountUp } from "@/hooks/use-count-up"
+import { StudyTimeChart } from "@/components/study-time-chart"
+import { StudyClockMini } from "@/components/study-clock"
+import { useTodayStudyTime } from "@/hooks/use-today-study-time"
+import { useStudyGoal } from "@/lib/study-goal"
+import { fetchDailyTime, formatDuration, type DayTime } from "@/lib/study-time"
 
 type ProfileData = {
   full_name: string
@@ -165,6 +171,9 @@ export default function ProfilePage() {
   const [signingOut, setSigningOut] = useState(false)
   const [badges, setBadges] = useState<Badge[]>([])
   const [studyDays, setStudyDays] = useState<string[]>([])
+  const [daily, setDaily] = useState<DayTime[] | null>(null)
+  const [goalMin] = useStudyGoal()
+  const { seconds: liveToday } = useTodayStudyTime()
 
   useEffect(() => {
     const load = async () => {
@@ -178,14 +187,16 @@ export default function ProfilePage() {
 
       setEmail(user.email ?? "")
 
-      const [{ data }, daysRes] = await Promise.all([
+      const [{ data }, daysRes, time] = await Promise.all([
         supabase
           .from("profiles")
           .select("full_name, institution, department, level, created_at")
           .eq("id", user.id)
           .single(),
         supabase.from("study_days").select("day").eq("user_id", user.id),
+        fetchDailyTime(supabase, user.id, 7),
       ])
+      setDaily(time)
 
       if (data) {
         const savedDept = data.department === "Other" ? null : data.department
@@ -276,6 +287,36 @@ export default function ProfilePage() {
                 <HeroStat value={streak} label="Day streak" />
                 <HeroStat value={earned} label="Badges" suffix={`/${badges.length}`} />
               </div>
+            </section>
+
+            {/* ---------- Time spent each day ---------- */}
+            <section className="sb-rise mb-4 rounded-3xl border border-border bg-card p-5" style={{ ["--d"]: "60ms" } as CSSProperties}>
+              <div className="flex items-start justify-between gap-3">
+                <SectionHead icon={<Clock size={18} />} title="Time spent each day" hint="Last 7 days" />
+                {daily && (
+                  <div className="text-right shrink-0">
+                    <p className="text-lg font-extrabold leading-none tabular-nums">
+                      {formatDuration(
+                        daily.reduce(
+                          (sum, d, i) => sum + (i === daily.length - 1 ? Math.max(d.seconds, liveToday) : d.seconds),
+                          0
+                        )
+                      )}
+                    </p>
+                    <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">this week</p>
+                  </div>
+                )}
+              </div>
+              <StudyClockMini className="mt-4 !border-0 !bg-muted/50" />
+              {daily ? (
+                <StudyTimeChart days={daily} goalMinutes={goalMin} todaySeconds={liveToday} height={104} className="mt-5" />
+              ) : (
+                <p className="mt-3 text-sm text-gray-500">Study time is not available yet.</p>
+              )}
+              <Link href="/progress" className="mt-4 flex items-center justify-between rounded-xl bg-muted/60 px-4 py-3 text-sm font-semibold hover:bg-primary/10">
+                See details and how it is counted
+                <ChevronRight size={16} className="text-gray-400" />
+              </Link>
             </section>
 
             {/* ---------- Badges ---------- */}
