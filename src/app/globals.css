@@ -1,6 +1,9 @@
 /* PATH: src/app/globals.css */
 @import "tailwindcss";
 
+/* Short landscape screens (phones turned sideways). Use it like  land:hidden  or  land:h-11  */
+@custom-variant land (@media (orientation: landscape) and (max-height: 500px));
+
 @theme {
   --color-background: #faf9f7;
   --color-foreground: #1a1a2e;
@@ -72,6 +75,33 @@ body {
 
 html {
   -webkit-tap-highlight-color: transparent;
+  /* Stops iPhones from blowing the text up when the phone is turned sideways */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Safety net: nothing is allowed to push the page wider than the screen.
+   (clip, not hidden, so sticky headers keep working) */
+body {
+  overflow-x: clip;
+  overflow-wrap: break-word;
+  /* Phones with a notch: keep content out of the notch when turned sideways */
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+img, video, svg, canvas {
+  max-width: 100%;
+}
+
+/* "100vh" on a phone includes the area behind the browser bar, so pages came out taller
+   than the screen. "dvh" is the real visible height. */
+.min-h-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.h-screen {
+  height: 100vh;
+  height: 100dvh;
 }
 
 ::-webkit-scrollbar {
@@ -112,6 +142,58 @@ html {
   }
   body:has([data-app-nav]) .max-w-lg {
     max-width: 50rem;
+  }
+}
+
+/* ---------- Phone turned sideways (landscape) ----------
+   The screen is wide but very short (about 320-430px tall), so a bottom menu wastes
+   the most precious space. Here the menu becomes a slim icon bar on the left,
+   the same idea as the laptop side bar. Applies to phones only: tablets and
+   laptops are taller than 500px and keep their normal layout. */
+@media (orientation: landscape) and (max-height: 500px) {
+  body:has([data-app-nav]) {
+    padding-left: calc(4.5rem + env(safe-area-inset-left, 0px));
+  }
+  [data-app-nav] {
+    top: 0;
+    bottom: 0;
+    left: 0;
+    right: auto;
+    width: calc(4.5rem + env(safe-area-inset-left, 0px));
+    padding: 0 0 0 env(safe-area-inset-left, 0px);
+    border-top-width: 0;
+    border-right-width: 1px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow-y: auto;
+  }
+  /* logo + profile link belong to the laptop side bar only */
+  [data-app-nav] > a {
+    display: none !important;
+  }
+  [data-app-nav] > div {
+    width: 100%;
+    height: auto;
+    max-width: none;
+    margin: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.125rem;
+  }
+  [data-app-nav] > div > a {
+    flex: none;
+    padding: 0.5rem 0;
+    font-size: 10px;
+  }
+  /* pages leave room at the bottom for the old bottom menu; not needed any more */
+  body:has([data-app-nav]) .pb-24 {
+    padding-bottom: 1.5rem;
+  }
+  /* pop-ups taller than the screen can be scrolled instead of being cut off */
+  .fixed.inset-0.z-50.flex:not(.flex-col) {
+    overflow-y: auto;
+    align-items: safe center;
   }
 }
 
