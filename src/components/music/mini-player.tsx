@@ -409,7 +409,7 @@ function MiniPlayerUI() {
           className={cn(
             "fixed z-[60]",
             state.open
-              ? "top-4 left-3 right-3 lg:left-[16rem] lg:right-6 opacity-100"
+              ? "top-4 left-3 right-3 lg:left-[16rem] lg:right-6 land:left-[calc(5rem+env(safe-area-inset-left,0px))] opacity-100"
               : "opacity-0 pointer-events-none"
           )}
           style={
@@ -439,7 +439,7 @@ function MiniPlayerUI() {
             aria-label="Close music"
             onClick={closePlayer}
           />
-          <div className="relative bg-card rounded-t-3xl max-h-[75vh] overflow-y-auto safe-area-pb">
+          <div className="relative bg-card rounded-t-3xl max-h-[75dvh] overflow-y-auto safe-area-pb">
             <div className="sticky top-0 bg-card z-10 px-5 pt-3 pb-2 border-b border-border">
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
