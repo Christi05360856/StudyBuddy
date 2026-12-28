@@ -348,7 +348,7 @@ export default function MaterialReadPage() {
           <iframe
             title={title}
             src={view.url}
-            className="flex-1 w-full min-h-[calc(100vh-3.5rem)] border-0 bg-muted"
+            className="flex-1 w-full min-h-[calc(100dvh-3.5rem)] border-0 bg-muted"
           />
         )}
 
