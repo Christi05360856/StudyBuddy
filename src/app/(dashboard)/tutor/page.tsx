@@ -1131,7 +1131,7 @@ function TutorContent() {
       )}
       {/* Top bar */}
       <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto px-4 h-14 flex items-center gap-3">
+        <div className="max-w-5xl mx-auto px-4 h-14 land:h-11 flex items-center gap-3">
           <button
             type="button"
             onClick={leaveToTopics}
@@ -1171,7 +1171,7 @@ function TutorContent() {
 
       <div className="max-w-5xl mx-auto w-full flex-1 flex gap-0 lg:gap-6 px-0 lg:px-4">
         {/* Desktop sidebar */}
-        <aside className="hidden lg:flex w-72 shrink-0 flex-col border-r border-border bg-card/50 px-4 py-5 sticky top-14 h-[calc(100vh-3.5rem-5rem)] overflow-y-auto">
+        <aside className="hidden lg:flex w-72 shrink-0 flex-col border-r border-border bg-card/50 px-4 py-5 sticky top-14 h-[calc(100dvh-3.5rem-5rem)] overflow-y-auto">
           <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-3">Your lesson</p>
           <div className="rounded-2xl border border-border bg-card p-3 mb-4 space-y-2">
             <p className="text-[11px] text-gray-500">Material</p>
@@ -1260,7 +1260,7 @@ function TutorContent() {
           {/* Pinned bottom area: quick actions + composer (stays above the keyboard and the bottom menu) */}
           <div
             ref={composerRef}
-            className="sticky z-10 -mx-4 px-4 pt-2 pb-2 bg-background/95 backdrop-blur border-t border-border/60 bottom-[var(--composer-bottom)] [--composer-bottom:calc(4rem+env(safe-area-inset-bottom,0px))] lg:[--composer-bottom:0px]"
+            className="sticky z-10 -mx-4 px-4 pt-2 pb-2 bg-background/95 backdrop-blur border-t border-border/60 bottom-[var(--composer-bottom)] [--composer-bottom:calc(4rem+env(safe-area-inset-bottom,0px))] lg:[--composer-bottom:0px] land:[--composer-bottom:0px]"
             style={isTouch && keyboardOpen ? { bottom: 0 } : undefined}
           >
             {/* Quick actions (hidden while typing on a phone to save space) */}
