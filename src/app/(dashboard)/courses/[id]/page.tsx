@@ -1015,7 +1015,7 @@ export default function CourseDetailPage() {
       {/* Label selection modal */}
       {showLabelModal && (
         <div className="fixed inset-0 bg-black/40 z-50 flex items-end sm:items-center justify-center p-4">
-          <div className="bg-card rounded-2xl w-full max-w-md p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+          <div className="bg-card rounded-2xl w-full max-w-md p-6 space-y-4 max-h-[80dvh] overflow-y-auto">
             <h2 className="text-lg font-semibold">What is this material?</h2>
             <p className="text-sm text-gray-500 break-words">
               {pendingFile?.name}
