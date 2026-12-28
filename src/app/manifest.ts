@@ -13,7 +13,8 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/home",
     scope: "/",
     display: "standalone",
-    orientation: "portrait",
+    // "any" lets the phone rotate the app (portrait or landscape) like any other app
+    orientation: "any",
     background_color: "#faf9f7",
     theme_color: "#3b5bdb",
     categories: ["education"],
