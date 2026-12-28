@@ -88,7 +88,7 @@ export function SearchableSelect({
         >
           {/* Clicking inside the box must not close it */}
           <div
-            className="w-full max-w-md bg-card rounded-2xl flex flex-col max-h-[70vh] overflow-hidden"
+            className="w-full max-w-md bg-card rounded-2xl flex flex-col max-h-[70dvh] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-label={title}
