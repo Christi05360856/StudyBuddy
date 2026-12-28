@@ -82,7 +82,7 @@ export function PwaSetup() {
   if (!canShow) return null
 
   return (
-    <div className="fixed left-4 right-4 bottom-20 lg:bottom-6 lg:left-auto lg:right-6 lg:w-80 z-50 rounded-2xl bg-card border border-border shadow-lg p-4">
+    <div className="fixed left-4 right-4 bottom-20 land:bottom-4 land:left-[calc(5.5rem+env(safe-area-inset-left,0px))] lg:bottom-6 lg:left-auto lg:right-6 lg:w-80 z-50 rounded-2xl bg-card border border-border shadow-lg p-4">
       <button
         onClick={dismiss}
         aria-label="Close"
