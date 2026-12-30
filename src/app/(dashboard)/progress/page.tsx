@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils"
 import { ListPageSkeleton } from "@/components/ui/skeleton"
 import { BackButton } from "@/components/back-button"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { StudyTimeChart } from "@/components/study-time-chart"
 import { HowTimeCounts } from "@/components/how-time-counts"
 import { fetchDailyTime, formatDuration, type DayTime } from "@/lib/study-time"
@@ -146,7 +147,7 @@ export default function ProgressPage() {
     const load = async () => {
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await getUserSafe()
       if (!user) {
         setLoading(false)
         return
