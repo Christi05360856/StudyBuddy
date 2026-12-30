@@ -5,6 +5,8 @@ import { analyzeMaterial } from "@/lib/ai/generate-questions"
 import { extractContent } from "@/lib/extract-content"
 import { buildSourceChunks } from "@/lib/ai/source-text"
 import { replaceMaterialChunks } from "@/lib/ai/retrieval"
+import { finishedUnits, processNextUnit } from "@/lib/ai/process-units"
+import { MAX_DOC_CHARS, UNIT_SEP, planUnits } from "@/lib/material-units"
 import { limitReachedMessage } from "@/lib/ai/limits"
 import { sharedRateLimit, checkDailyAllowance, logAiUsage } from "@/lib/ai/usage"
 
@@ -38,7 +40,7 @@ export async function POST(req: NextRequest) {
 
     const { data: material, error: matError } = await supabase
       .from("materials")
-      .select("id, file_path")
+      .select("id, file_path, topics, content_text")
       .eq("id", materialId)
       .eq("user_id", user.id)
       .single()
@@ -55,7 +57,9 @@ export async function POST(req: NextRequest) {
     }
 
     await supabase.from("materials").update({ status: "processing" }).eq("id", materialId)
-    await setProgress("reading", 5)
+    // Do not reset the bar when we are only continuing a large document
+    const continuing = Array.isArray(material.topics) && material.topics.some((t) => String(t).includes(UNIT_SEP))
+    if (!continuing) await setProgress("reading", 5)
 
     // A helper so every failure marks the material as failed and explains why
     const fail = async (message: string, status = 500) => {
@@ -78,7 +82,8 @@ export async function POST(req: NextRequest) {
     //  - Word, PowerPoint, Excel, text: read as text
     //  - Scans and photos: the AI looks at the file itself
     const buffer = Buffer.from(await file.arrayBuffer())
-    const extracted = await extractContent(buffer, material.file_path)
+    // Read a little past the limit, so we can tell the student when a file is too big
+    const extracted = await extractContent(buffer, material.file_path, MAX_DOC_CHARS + 50_000)
 
     if (!extracted.ok) {
       return fail(extracted.error, 422)
@@ -86,6 +91,45 @@ export async function POST(req: NextRequest) {
 
     if (extracted.input.type === "inline" && file.size > MAX_INLINE_BYTES) {
       return fail("This file is too large for the AI to read (maximum 14MB).", 413)
+    }
+
+    // A large document is processed one unit per request. The page keeps calling until done.
+    const plan = planUnits(extracted.input)
+    if (plan) {
+      const startedAt = Date.now()
+      // The upload is checked and counted once, on its first unit
+      const first = finishedUnits(plan, material.topics).size === 0
+      const burst = first
+        ? await sharedRateLimit(supabase, user.id, "process-burst", 4, 60)
+        : await sharedRateLimit(supabase, user.id, "process-unit", 20, 60)
+      if (!burst.ok) return fail(`Please wait ${burst.retryAfterSec} seconds, then try again.`, 429)
+      if (first) {
+        const allowance = await checkDailyAllowance(supabase, "process-material")
+        if (!allowance.allowed) return fail(limitReachedMessage("process-material"), 429)
+      }
+
+      const result = await processNextUnit({
+        supabase,
+        ownerId: user.id,
+        material,
+        plan,
+        totalPages: extracted.input.type === "pages" ? extracted.input.pages.length : null,
+      })
+
+      if (!result.ok || result.first) {
+        await logAiUsage(supabase, {
+          feature: "process-material",
+          durationMs: Date.now() - startedAt,
+          ok: result.ok,
+          ...(result.ok ? {} : { errorCategory: result.aiFailed ? "provider" : "save" }),
+        })
+      }
+      if (!result.ok) {
+        // Finished units are kept. "Try again" continues from here.
+        await supabase.from("materials").update({ status: "failed" }).eq("id", materialId)
+        return NextResponse.json(result, { status: 503 })
+      }
+      return NextResponse.json({ success: true, ...result })
     }
 
     // The file is valid and readable. Daily allowance: only SUCCESSFUL runs count, so failed
@@ -217,7 +261,7 @@ export async function POST(req: NextRequest) {
       ok: true,
     })
 
-    return NextResponse.json({ success: true, questionsGenerated: analysis.questions.length })
+    return NextResponse.json({ success: true, done: true, questionsGenerated: analysis.questions.length })
   } catch (err) {
     console.error("process-material error:", err)
     return NextResponse.json(
