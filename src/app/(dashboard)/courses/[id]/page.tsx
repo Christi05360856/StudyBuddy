@@ -83,6 +83,9 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+// Notes being processed by this tab. Kept outside the page so it survives moving around the app.
+const activeProcessing = new Set<string>()
+
 export default function CourseDetailPage() {
   const params = useParams()
   const router = useRouter()
@@ -110,6 +113,9 @@ export default function CourseDetailPage() {
   const [customLabel, setCustomLabel] = useState("")
 
   // Delete confirmation modal
+  // Large documents: how many units are finished
+  const [unitProgress, setUnitProgress] = useState<Record<string, { completed: number; total: number }>>({})
+
   const [toDelete, setToDelete] = useState<Material | null>(null)
   const [deleting, setDeleting] = useState(false)
 
@@ -385,18 +391,63 @@ export default function CourseDetailPage() {
 
   // Asks the AI to read the file and write the questions (also used by "Try again")
   const processMaterial = async (id: string) => {
+    if (activeProcessing.has(id)) return
+    activeProcessing.add(id)
     setErrorMsg(null)
     setMaterials((prev) => prev.map((m) => (m.id === id ? { ...m, status: "processing" } : m)))
     try {
-      const res = await fetch("/api/process-material", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ materialId: id }),
-      })
-      const json = await res.json().catch(() => ({}))
-      if (!res.ok) setErrorMsg(json.error || "We could not prepare this file.")
-    } catch {
-      setErrorMsg("Could not reach the server. Check your internet and try again.")
+      // Small files finish in one call. Large documents answer done: false after each unit.
+      let failures = 0
+      for (let call = 0; call < 60; call++) {
+        let res: Response | null = null
+        let json: {
+          done?: boolean
+          completed?: number
+          total?: number
+          error?: string
+          notice?: string
+        } = {}
+        try {
+          res = await fetch("/api/process-material", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ materialId: id }),
+          })
+          json = await res.json().catch(() => ({}))
+        } catch {
+          res = null
+        }
+
+        const { completed, total } = json
+        if (typeof completed === "number" && typeof total === "number") {
+          setUnitProgress((prev) => ({ ...prev, [id]: { completed, total } }))
+        }
+
+        if (res?.ok) {
+          failures = 0
+          if (json.done !== false) {
+            if (json.notice) setErrorMsg(json.notice)
+            break
+          }
+          await load()
+          continue
+        }
+
+        // A large document that hits a busy moment is retried twice before stopping
+        failures++
+        if (typeof total === "number" && total > 1 && failures <= 2) {
+          await new Promise((r) => setTimeout(r, 15000 * failures))
+          continue
+        }
+        setErrorMsg(
+          res
+            ? json.error || "We could not prepare this file."
+            : "Could not reach the server. Check your internet and try again."
+        )
+        break
+      }
+    } finally {
+      activeProcessing.delete(id)
     }
     await load()
   }
@@ -657,10 +708,14 @@ export default function CourseDetailPage() {
 
   // A material that has been "processing" for over 3 minutes is stuck
   const isStuck = (m: Material) =>
-    m.status === "processing" && Date.now() - new Date(m.created_at).getTime() > 3 * 60 * 1000
+    m.status === "processing" && !activeProcessing.has(m.id) && Date.now() - new Date(m.created_at).getTime() > 3 * 60 * 1000
 
   // What to tell the student while the AI works
   const stageText = (m: Material) => {
+    const units = unitProgress[m.id]
+    if (units && units.total > 1) {
+      return `Reading unit ${Math.min(units.completed + 1, units.total)} of ${units.total}. Keep the app open.`
+    }
     if (m.stage === "reading") return "Reading your notes..."
     if (m.stage === "writing") return "Writing your questions..."
     if (m.stage === "saving") return "Almost done..."
