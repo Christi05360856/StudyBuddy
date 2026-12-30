@@ -10,6 +10,7 @@ import { Send, ArrowLeft, Check, Folder, FolderOpen, ChevronDown, FileText } fro
 import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
 import { getUserSafe } from "@/lib/auth-user"
+import { savePosition, loadCompleted, markCompleted } from "@/lib/progress-sync"
 import { HeadphonesButton } from "@/components/music/headphones-button"
 import { StudySessionTracker } from "@/components/study-session-tracker"
 import { useMarkStudied } from "@/hooks/use-mark-studied"
@@ -381,10 +382,20 @@ function TutorContent() {
   // Remember green ticks per note across refresh (still free to re-open any topic)
   useEffect(() => {
     if (!materialId) return
-    setCompletedTopics(loadDoneTopics(materialId))
+    setCompletedTopics(loadDoneTopics(materialId)) // instant, from this device
+    let cancelled = false
+    loadCompleted(materialId).then((set) => {
+      if (!cancelled) setCompletedTopics(set) // then the account's list, from any device
+    })
+    return () => {
+      cancelled = true
+    }
   }, [materialId])
   const [activeTopic, setActiveTopic] = useState<string | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
+  const [courseId, setCourseId] = useState<string | null>(null)
+  const resumeTopic = searchParams.get("topic") // set by "Continue learning"
+  const autoStarted = useRef(false)
   const [pendingCheck, setPendingCheck] = useState<Message["check"]>(null)
   const [checkBusy, setCheckBusy] = useState(false)
   const [thinkingMode, setThinkingMode] = useState<ThinkingMode>("default")
@@ -484,12 +495,13 @@ function TutorContent() {
 
       const { data } = await supabase
         .from("materials")
-        .select("title, content_text, topics")
+        .select("title, content_text, topics, course_id")
         .eq("id", materialId)
         .single()
 
       const title = data?.title || "Lecture notes"
       setMaterialTitle(title)
+      setCourseId((data?.course_id as string | null) ?? null)
 
       const notes: string = data?.content_text || ""
       setContext(notes)
@@ -696,7 +708,25 @@ function TutorContent() {
     }
   }
 
+  // "Continue learning" opens straight into the topic the student was on
+  useEffect(() => {
+    if (autoStarted.current || !resumeTopic) return
+    if (phase !== "topics" || loadingTopics || topics.length === 0) return
+    if (!topics.includes(resumeTopic)) return
+    autoStarted.current = true
+    void startTopic(resumeTopic)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeTopic, phase, loadingTopics, topics])
+
+  // Keep the account's "last position" in step with the lesson
+  useEffect(() => {
+    if (materialId && activeTopic && sessionId) {
+      savePosition({ materialId, courseId, topic: activeTopic, sessionId })
+    }
+  }, [materialId, courseId, activeTopic, sessionId])
+
   const startTopic = async (topic: string) => {
+    if (materialId) savePosition({ materialId, courseId, topic, sessionId: null })
     setActiveTopic(topic)
     setPhase("chat")
     setMessages([])
@@ -846,6 +876,7 @@ function TutorContent() {
         saveDoneTopics(materialId, next)
         return next
       })
+      void markCompleted(materialId, activeTopic)
     }
     // Show short "what stuck?" sheet; leave topics after Skip/Save
     setShowReflection(true)
