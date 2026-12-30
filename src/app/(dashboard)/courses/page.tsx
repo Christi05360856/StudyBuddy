@@ -10,6 +10,8 @@ import { ListPageSkeleton } from "@/components/ui/skeleton"
 import { Input } from "@/components/ui/input"
 import { BackButton } from "@/components/back-button"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
+import { retry } from "@/lib/timeout"
 import {
   formatCourseCodeInput,
   normalizeCourseCode,
@@ -40,25 +42,31 @@ export default function CoursesPage() {
 
   const supabase = createClient()
 
+  const [loadError, setLoadError] = useState<string | null>(null)
+
   const loadCourses = async () => {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) {
+    setLoadError(null)
+    try {
+      const {
+        data: { user },
+      } = await getUserSafe()
+      if (!user) return
+
+      // Up to 3 tries, each limited to 10s, so a stalled request can never freeze the page
+      const { data } = await retry(() =>
+        supabase
+          .from("courses")
+          .select("id, code, title, created_at")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false })
+      )
+      setCourses(data ?? [])
+    } catch {
+      setLoadError("We couldn't load your courses. Check your connection and try again.")
+      window.dispatchEvent(new Event("sb:net-error"))
+    } finally {
       setLoading(false)
-      return
     }
-
-    const { data, error } = await supabase
-      .from("courses")
-      .select("id, code, title, created_at")
-      .eq("user_id", user.id)
-      .order("created_at", { ascending: false })
-
-    if (!error && data) {
-      setCourses(data)
-    }
-    setLoading(false)
   }
 
   useEffect(() => {
@@ -96,7 +104,7 @@ export default function CoursesPage() {
 
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = await getUserSafe()
     if (!user) {
       setError("You must be logged in")
       setSaving(false)
@@ -181,6 +189,18 @@ export default function CoursesPage() {
 
         {loading ? (
           <ListPageSkeleton rows={5} />
+        ) : loadError ? (
+          <div className="rounded-2xl border border-border bg-card p-5 text-center" role="alert">
+            <p className="text-sm text-gray-500 mb-3">{loadError}</p>
+            <Button
+              onClick={() => {
+                setLoading(true)
+                loadCourses()
+              }}
+            >
+              Try again
+            </Button>
+          </div>
         ) : courses.length === 0 ? (
           <div className="text-center py-16">
             <p className="text-gray-500 mb-4">No courses yet</p>
