@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { Button } from "@/components/ui/button"
 import { SearchableSelect } from "@/components/ui/searchable-select"
 import { DepartmentField } from "@/components/department-field"
@@ -40,7 +41,7 @@ export default function OnboardingPage() {
   useEffect(() => {
     setNext(safeNext(new URLSearchParams(window.location.search).get("next")))
     const supabase = createClient()
-    supabase.auth.getUser().then(async ({ data: { user } }) => {
+    getUserSafe().then(async ({ data: { user } }) => {
       if (!user) {
         router.replace("/login")
         return
@@ -87,7 +88,7 @@ export default function OnboardingPage() {
     const supabase = createClient()
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = await getUserSafe()
     if (!user) {
       router.replace("/login")
       return
