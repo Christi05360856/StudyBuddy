@@ -650,6 +650,7 @@ function TutorContent() {
           })),
           materialId,
           topic: activeTopic || "general",
+          topics,
           firstMessage: apiAction === "start_lesson",
         }),
       })
@@ -817,6 +818,7 @@ function TutorContent() {
           firstMessage: true,
           materialId,
           topic,
+          topics,
         }),
       })
       const { ok, data } = await readTutorResponse(
@@ -931,6 +933,7 @@ function TutorContent() {
           history: messages.slice(-6),
           materialId,
           topic: activeTopic || "general",
+          topics,
         }),
       })
       const { ok, data } = await readTutorResponse(
@@ -987,6 +990,7 @@ function TutorContent() {
           history: messages.slice(-6),
           materialId,
           topic: activeTopic || "general",
+          topics,
         }),
       })
       const { ok, data } = await readTutorResponse(
@@ -1048,6 +1052,7 @@ function TutorContent() {
           history: messages.slice(-6),
           materialId,
           topic: activeTopic || "general",
+          topics,
         }),
       })
       const { ok, data } = await readTutorResponse(
