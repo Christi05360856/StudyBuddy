@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { uploadToStorage } from "@/lib/upload"
 import { ACCEPT_ATTRIBUTE, FILE_TYPES, getExtension, stripExtension } from "@/lib/file-types"
 
@@ -144,7 +145,7 @@ export default function CourseDetailPage() {
   const load = async () => {
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = await getUserSafe()
     if (!user) {
       setLoading(false)
       return
@@ -324,7 +325,7 @@ export default function CourseDetailPage() {
 
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = await getUserSafe()
     const {
       data: { session },
     } = await supabase.auth.getSession()
@@ -484,7 +485,7 @@ export default function CourseDetailPage() {
     setShareMsg(null)
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = await getUserSafe()
     if (!user) {
       setSharing(false)
       return
@@ -576,7 +577,7 @@ export default function CourseDetailPage() {
     setShareMsg(null)
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = await getUserSafe()
     if (!user) {
       setSharing(false)
       return
@@ -1245,4 +1246,3 @@ export default function CourseDetailPage() {
     </div>
   )
 }
-
