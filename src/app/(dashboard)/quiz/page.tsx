@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { Flag, Loader2, Minus, Plus, Timer } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { LAST_RESULT_KEY, type LastResult, type ReviewItem } from "@/lib/quiz-review"
 import { buildAttemptPaper, type QuizQuestion } from "@/lib/quiz-shuffle"
 import { StudySessionTracker } from "@/components/study-session-tracker"
@@ -224,7 +225,7 @@ function QuizContent() {
 
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = await getUserSafe()
 
     let attemptId: string | null = null
     if (user && materialId) {
