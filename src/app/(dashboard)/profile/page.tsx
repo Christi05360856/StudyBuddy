@@ -26,6 +26,7 @@ import {
 import { BackButton } from "@/components/back-button"
 import { BottomNav } from "@/components/bottom-nav"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe, clearUserCache } from "@/lib/auth-user"
 import { APP_VERSION, APP_BRAND } from "@/lib/app-info"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { computeBadges, type Badge } from "@/lib/badges"
@@ -179,7 +180,7 @@ export default function ProfilePage() {
     const load = async () => {
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await getUserSafe()
       if (!user) {
         setLoading(false)
         return
@@ -214,6 +215,7 @@ export default function ProfilePage() {
   const logOut = async () => {
     setSigningOut(true)
     await supabase.auth.signOut()
+    clearUserCache()
     router.push("/login")
     router.refresh()
   }
