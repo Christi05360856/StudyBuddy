@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { ArrowLeft, Loader2, Download } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { getExtension } from "@/lib/file-types"
@@ -217,7 +218,7 @@ export default function MaterialReadPage() {
       try {
         const {
           data: { user },
-        } = await supabase.auth.getUser()
+        } = await getUserSafe()
         if (!user) {
           setError("Please log in again.")
           return
