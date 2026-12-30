@@ -14,7 +14,8 @@ export type SourceChunk = {
 }
 
 const TARGET_CHARS = 900
-const MAX_CHUNKS = 80
+// Enough to hold everything the app reads from one file (150,000 characters)
+const MAX_CHUNKS = 250
 
 /** Flatten extract result into labeled sections for chunking. */
 export function materialInputToSections(
@@ -51,9 +52,28 @@ export function materialInputToSections(
   return []
 }
 
+type Section = { label: string; text: string; page: number | null }
+
+/**
+ * Word and text files arrive as one section per LINE. Join neighbours into passage-sized
+ * sections, otherwise the passage limit is used up by the first few pages of the file.
+ */
+function joinShortSections(sections: Section[]): Section[] {
+  const out: Section[] = []
+  for (const s of sections) {
+    const last = out[out.length - 1]
+    if (last && s.page == null && last.page == null && last.text.length + s.text.length + 1 <= TARGET_CHARS) {
+      last.text += `\n${s.text}`
+    } else {
+      out.push({ ...s })
+    }
+  }
+  return out
+}
+
 /** Build retrieval-sized chunks from original extract (not AI summary). */
 export function buildSourceChunks(input: MaterialInput): SourceChunk[] {
-  const sections = materialInputToSections(input)
+  const sections = joinShortSections(materialInputToSections(input))
   if (sections.length === 0) return []
 
   const raw: Omit<SourceChunk, "chunk_index">[] = []
