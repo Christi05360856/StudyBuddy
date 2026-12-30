@@ -115,6 +115,8 @@ export function buildTutorUserContent(options: {
   message: string
   notes: string
   topic: string
+  /** Course → material → topic block, built by lib/ai/topic-scope */
+  courseStructure?: string
   transcript: string
   studentName: string
   firstMessage: boolean
@@ -134,10 +136,6 @@ export function buildTutorUserContent(options: {
     }
   }
 
-  if (options.topic) {
-    parts.push(`Current topic focus: ${options.topic}. Stay on this unless the student changes topic.`)
-  }
-
   if (options.notes) {
     parts.push(
       `COURSE MATERIAL (use as academic foundation — teach the ideas, do not keep citing "the notes"):\n${options.notes}`
@@ -147,6 +145,10 @@ export function buildTutorUserContent(options: {
       "No uploaded course material is attached for this turn. Teach carefully from general knowledge and say once if course-specific detail is missing."
     )
   }
+
+  // After the material, so the boundary is read after any passages from neighbouring topics
+  if (options.courseStructure) parts.push(options.courseStructure)
+  else if (options.topic) parts.push(`Current topic focus: ${options.topic}. Stay on this topic.`)
 
   if (options.transcript) {
     parts.push(`Recent conversation:\n${options.transcript}`)
