@@ -1,12 +1,13 @@
 // PATH: public/sw.js
 // StudyBuddy service worker.
 // It does two safe things only:
-//   1. Shows a friendly offline page when the phone has no internet.
+//   1. Shows a friendly page only after a page has really failed to open (twice), and that
+//      page tells "no internet" apart from "slow connection" and retries by itself.
 //   2. Keeps app icons and built app files (JS/CSS) so the app opens faster.
 // It never saves your notes, quizzes, API answers or Supabase data.
 
 // Change this word whenever you edit this file, so phones pick up the new version.
-const VERSION = "v2"
+const VERSION = "v3"
 const CACHE = `studybuddy-static-${VERSION}`
 const OFFLINE_URL = "/offline.html"
 const PRECACHE = [OFFLINE_URL, "/icon-192.png", "/icon-512.png"]
@@ -56,18 +57,7 @@ self.addEventListener("fetch", (event) => {
   // Opening a page: always try the network first (so you never see old private pages).
   // If the phone is offline, show the saved offline page instead.
   if (request.mode === "navigate") {
-    event.respondWith(
-      fetch(request).catch(async () => {
-        const saved = await caches.match(OFFLINE_URL)
-        return (
-          saved ||
-          new Response("You are offline. Please check your internet and try again.", {
-            status: 503,
-            headers: { "Content-Type": "text/plain; charset=utf-8" },
-          })
-        )
-      })
-    )
+    event.respondWith(navigateWithRetry(request))
     return
   }
 
@@ -89,3 +79,34 @@ self.addEventListener("fetch", (event) => {
     )
   }
 })
+
+// Try the network, give up on a stuck attempt after 12s, then try once more.
+// Before, ANY failed or slow attempt went straight to the "offline" page, even with good internet.
+function fetchWithTimeout(request, ms) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ms)
+  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer))
+}
+
+async function navigateWithRetry(request) {
+  try {
+    return await fetchWithTimeout(request, 12000)
+  } catch (first) {
+    // No point waiting if the device itself says there is no network
+    if (self.navigator.onLine !== false) {
+      try {
+        return await fetchWithTimeout(request, 12000)
+      } catch (second) {
+        /* fall through to the friendly page */
+      }
+    }
+    const saved = await caches.match(OFFLINE_URL)
+    return (
+      saved ||
+      new Response("Could not open the page. Please check your internet and try again.", {
+        status: 503,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      })
+    )
+  }
+}
