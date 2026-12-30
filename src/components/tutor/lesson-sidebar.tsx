@@ -1,6 +1,7 @@
 // PATH: src/components/tutor/lesson-sidebar.tsx
 "use client"
 
+import { splitTopic } from "@/lib/material-units"
 import { useEffect } from "react"
 import { cn } from "@/lib/utils"
 import { Check, Circle, List, X } from "lucide-react"
@@ -116,7 +117,7 @@ export function TopicOutline({
               </span>
               <span className="min-w-0">
                 <span className="text-[10px] text-gray-400 font-medium mr-1.5">{i + 1}</span>
-                <span className="leading-snug">{topic}</span>
+                <span className="leading-snug">{splitTopic(topic).name}</span>
               </span>
             </button>
           </li>
