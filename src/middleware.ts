@@ -2,6 +2,7 @@
 // Runs before every page. Sends logged-out visitors to /login and logged-in visitors away from it.
 import { createServerClient } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
+import { withTimeout } from "@/lib/timeout"
 
 type CookieToSet = {
   name: string
@@ -40,6 +41,9 @@ export async function middleware(request: NextRequest) {
     return supabaseResponse
   }
 
+  // Connection check: no login, no database, answer immediately
+  if (path === "/api/health") return supabaseResponse
+
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -61,9 +65,24 @@ export async function middleware(request: NextRequest) {
     }
   )
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  // Ask Supabase who this is, but never wait more than 4 seconds. If Supabase is slow or
+  // down we fail OPEN for people who already have a login cookie: the page loads and row-level
+  // security still protects the data. Before, a slow Supabase froze every page and the
+  // service worker then showed "You are offline".
+  let user: { id: string } | null = null
+  let authUnknown = false
+  try {
+    const res = await withTimeout(supabase.auth.getUser(), 4000, "auth")
+    user = res.data.user
+  } catch {
+    authUnknown = true
+  }
+  if (authUnknown) {
+    const hasLoginCookie = request.cookies
+      .getAll()
+      .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"))
+    if (hasLoginCookie) return supabaseResponse
+  }
 
   // API routes check the user themselves and answer with a JSON error (not a redirect)
   if (path.startsWith("/api/")) {
