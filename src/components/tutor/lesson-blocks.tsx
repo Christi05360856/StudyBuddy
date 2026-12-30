@@ -27,6 +27,7 @@ export type ThinkingMode =
   | "request_hint"
   | "request_reexplanation"
   | "recap"
+  | "continue"
   | "default"
 
 const THINKING_BY_MODE: Record<ThinkingMode, { emoji: string; text: string }[]> = {
@@ -57,6 +58,9 @@ const THINKING_BY_MODE: Record<ThinkingMode, { emoji: string; text: string }[]> 
   recap: [
     { emoji: "📋", text: "Preparing your recap…" },
     { emoji: "🧩", text: "Pulling the key points together…" },
+  ],
+  continue: [
+    { emoji: "✍️", text: "Finishing the answer…" },
   ],
   default: [
     { emoji: "🧠", text: "Thinking…" },
@@ -191,6 +195,7 @@ export function TutorBubble({
   at,
   incomplete,
   onRetry,
+  onContinue,
   retryDisabled,
 }: {
   role: "user" | "assistant"
@@ -200,6 +205,8 @@ export function TutorBubble({
   incomplete?: boolean
   /** Regenerate this assistant reply (only for assistant) */
   onRetry?: () => void
+  /** Ask for the rest of a cut-off answer */
+  onContinue?: () => void
   retryDisabled?: boolean
 }) {
   const time = formatMessageTime(at ?? null)
@@ -224,9 +231,19 @@ export function TutorBubble({
       >
         {isUser ? content : <Markdown text={content} />}
         {incomplete && !isUser ? (
-          <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-2">
-            This answer looks incomplete. Tap the small retry icon if you need the rest.
-          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-amber-700 dark:text-amber-400">
+            <span>This answer was cut off.</span>
+            {onContinue ? (
+              <button
+                type="button"
+                onClick={onContinue}
+                disabled={retryDisabled}
+                className="rounded-full border border-current px-3 py-1 font-semibold disabled:opacity-40"
+              >
+                Continue
+              </button>
+            ) : null}
+          </div>
         ) : null}
         <div className="flex items-end justify-end gap-2 mt-1">
           {!isUser && onRetry ? (
