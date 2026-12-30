@@ -11,6 +11,15 @@ import {
   buildTutorUserContent,
   normalizeLevel,
 } from "@/lib/ai/tutor-policy"
+import {
+  applyMarking,
+  describeAssessment,
+  formatAssessment,
+  newAssessment,
+  readAssessment,
+  type Assessment,
+} from "@/lib/ai/assessment"
+import { completeReply, continuationPrompt, type CutStatus } from "@/lib/ai/complete-reply"
 import { adaptationNote, detectSubject, teachingGuide } from "@/lib/ai/teaching"
 import { formatChunksForTutor, retrieveMaterialChunks } from "@/lib/ai/retrieval"
 import {
@@ -31,7 +40,6 @@ import {
   mergeLearningState,
   parseEvaluation,
   parseLessonBlocks,
-  publicBlocks,
   type LearningState,
   type LessonBlock,
 } from "@/lib/ai/learning-state"
@@ -59,22 +67,9 @@ function friendlyTutorFailure(): string {
 }
 
 function tokenBudgetFor(action: string): number {
-  // Thorough lessons used to hit the ceiling mid-sentence (e.g. cut at "2. **State").
-  // Keep headroom so examples + a check fit in one reply.
-  switch (action) {
-    case "request_hint":
-      return 2048
-    case "recap":
-      return 3072
-    case "submit_answer":
-      return 4096
-    case "request_reexplanation":
-      return 4096
-    case "start_lesson":
-      return 8192
-    default:
-      return 4096
-  }
+  // A ceiling, not a target: unused room costs nothing. It has to be generous because on
+  // "thinking" models the hidden reasoning counts against it too.
+  return action === "start_lesson" ? 16384 : action === "request_hint" ? 4096 : 8192
 }
 
 type TutorAction =
@@ -84,6 +79,7 @@ type TutorAction =
   | "request_hint"
   | "request_reexplanation"
   | "recap"
+  | "continue"
 
 function detectAction(raw: unknown, hasAnswer: boolean): TutorAction {
   const a = String(raw || "").trim()
@@ -93,7 +89,8 @@ function detectAction(raw: unknown, hasAnswer: boolean): TutorAction {
     a === "submit_answer" ||
     a === "request_hint" ||
     a === "request_reexplanation" ||
-    a === "recap"
+    a === "recap" ||
+    a === "continue"
   ) {
     return a
   }
@@ -105,26 +102,26 @@ function actionInstructions(action: TutorAction): string {
   switch (action) {
     case "start_lesson":
       return `ACTION: start_lesson
-Teach the topic fully, in order: what it is; why it matters; how it works (in parts); a worked example or realistic scenario; a common mistake; a short summary. Then include ONE understanding_check (multiple choice with 3–4 options when possible).
-Do not reveal the correct option in the visible content. Put the correct option id or short key in expectedAnswer on that block only.`
-    case "submit_answer":
-      return `ACTION: submit_answer
-Evaluate the student's answer. Fill "evaluation" with result (correct | partially_correct | incorrect), specific feedback, and recommendedAction.
-The evaluation is shown to the student as a verdict card ABOVE your blocks, so do NOT repeat the verdict in the blocks: no block titled "Correct!" / "Incorrect" / "Not quite", and no opening line that only says right or wrong. Start the blocks directly with the next teaching step.
-Then continue teaching in blocks based on that result (adapt: re-explain differently if wrong, deepen if correct).
-If appropriate, include a new understanding_check.`
+Teach the topic fully, in order: what it is; why it matters; how it works (in parts); a worked example or realistic scenario; a common mistake; a short summary. Then set "check" to an assessment of 2–3 questions: recall, explain in own words, and apply.`
     case "request_hint":
       return `ACTION: request_hint
-Give a useful hint for the current idea or pending check — not the full final answer. One short block is enough, then invite them to try.`
+Give a useful hint for the current idea or the open assessment question — not the answer. One short block, then invite them to try.`
     case "request_reexplanation":
       return `ACTION: request_reexplanation
 Explain the same idea with a different approach (new analogy or structure). Do not only rephrase the previous paragraph.`
+    case "continue":
+      return `ACTION: continue
+Your previous message was cut off. Continue from exactly where it stopped, then finish every part you had not reached, in the same depth and order. Do not restart, repeat or summarise what was already said. No @@EVALUATION.`
     case "recap":
       return `ACTION: recap
-Consolidate key points for this topic in a recap block. Offer one optional practice question as understanding_check.`
+Consolidate the key points of this topic.`
     default:
       return `ACTION: student_message
-Answer the student directly. Use the teaching cycle only when it helps. If checking understanding is natural, include at most one understanding_check.`
+If there is an OPEN ASSESSMENT, first decide what the student is doing:
+- Answering one or more of its questions: mark them in @@EVALUATION. Judge meaning and correctness, never exact wording. In the reply, go through each answered question: what is right, what is missing or wrong, and the correct idea. Teach again where needed. Invite them to answer the rest, if any.
+- Asking a question, asking for clarification or saying something else: just answer it. No @@EVALUATION. Do not give away assessment answers. Briefly remind them they can answer when ready.
+If the student disagrees with a marking, re-examine it honestly. If they are right, say so and send a corrected @@EVALUATION with "revised":true.
+Otherwise answer them directly. Set "check" only after teaching a new part or when they ask to be tested.`
   }
 }
 
@@ -142,19 +139,19 @@ function streamProtocolSpec(): string {
   return `OUTPUT FORMAT — reply in EXACTLY this plain-text layout. Do NOT output JSON for the whole reply and do not wrap anything in code fences.
 
 @@EVALUATION
-{"questionId":"q1","result":"correct","feedback":"1-3 specific sentences","recommendedAction":"continue","misconception":{"detected":false,"label":"","explanation":""}}
+{"questionId":"a","result":"correct","feedback":"1-3 specific sentences","answered":[1],"recommendedAction":"continue","misconception":{"detected":false,"label":"","explanation":""}}
 @@REPLY
 (the teaching text in Markdown)
 @@STATE
 {"statePatch":{"currentStage":"explain"},"check":null}
 
 Rules:
-- Include the @@EVALUATION section ONLY when ACTION is submit_answer, as ONE line of JSON. result is correct | partially_correct | incorrect. recommendedAction is continue | explain_differently | give_hint | practice. For every other action leave the whole @@EVALUATION section out.
-- @@REPLY is what the student reads. Wherever the ACTION text above says "blocks", write that teaching here as Markdown. Teach directly. Never mention these section names. Never repeat the verdict from the evaluation. Never put the understanding check in the reply text.
-- @@STATE is ONE line of compact JSON. statePatch may contain: currentStage (orient|explain|demonstrate|check|evaluate|adapt|consolidate), currentLevel (very_simple|standard|advanced|exam_ready), understoodConcepts[], strugglingConcepts[], misconceptions[{concept,description,evidence}], nextRecommendedAction (continue|explain_differently|give_hint|practice|recap), completedSections[], coverage[{topic, level: mentioned|introduced|covered, concepts[]}].
+- Include @@EVALUATION ONLY when marking answers to an assessment, as ONE line of JSON. result (correct | partially_correct | incorrect) covers the questions answered in this message; answered lists their numbers. recommendedAction is continue | explain_differently | give_hint | practice.
+- @@REPLY is what the student reads. Teach directly. Never mention these section names. Do not open the reply with a bare verdict. Do NOT write assessment questions in the reply: they go in "check".
+- @@STATE is ONE line of compact JSON. statePatch may contain: currentStage (orient|explain|demonstrate|check|evaluate|adapt|consolidate), understoodConcepts[], strugglingConcepts[], nextRecommendedAction (continue|explain_differently|give_hint|practice|recap), coverage[{topic, level: mentioned|introduced|covered, concepts[]}].
 - coverage: list this session's topic and any OTHER listed topic whose ideas your reply touched. Copy topic names exactly. mentioned = named in passing, introduced = basic explanation, covered = substantial explanation. concepts = the specific ideas explained (a few words each).
-- check is null, or ONE understanding check: {"questionId":"q2","prompt":"question text","answerType":"single_choice","options":[{"id":"a","text":"..."},{"id":"b","text":"..."}],"expectedAnswer":"a"}. Wherever the ACTION text says "understanding_check", this check object is it. Never put the answer in the prompt or options.
-- The three marker lines (@@EVALUATION, @@REPLY, @@STATE) must each be alone on their own line.
+- check is null, or a new assessment: {"questions":["...","..."],"expected":"key points for each question","replace":false}. 1–3 open questions that need typed answers, never multiple choice. replace is true only when the student asks for different questions.
+- The marker lines (@@EVALUATION, @@REPLY, @@STATE) must each be alone on their own line.
 - Plain-text math only (no LaTeX $...$).`
 }
 
@@ -246,12 +243,7 @@ export async function POST(req: NextRequest) {
     let sessionId =
       typeof incomingSessionId === "string" && incomingSessionId ? incomingSessionId : null
     let learningState: LearningState | null = null
-    let lastQuestion: {
-      questionId?: string
-      expectedAnswer?: string
-      prompt?: string
-      [key: string]: unknown
-    } | null = null
+    let assessment: Assessment | null = null
 
     if (sessionId) {
       const { data: sess } = await supabase
@@ -277,12 +269,9 @@ export async function POST(req: NextRequest) {
           preferredLevel: String(sess.preferred_level || teachingLevel),
           currentLevel: String(sess.current_level || teachingLevel),
         } as LearningState
-        lastQuestion =
-          sess.last_question && typeof sess.last_question === "object"
-            ? (sess.last_question as { questionId?: string; expectedAnswer?: string; prompt?: string })
-            : null
-        if (lastQuestion?.expectedAnswer) {
-          lastQuestion = { ...lastQuestion, expectedAnswer: openSecret(lastQuestion.expectedAnswer) ?? undefined }
+        assessment = readAssessment(sess.last_question)
+        if (assessment?.expectedAnswer) {
+          assessment.expectedAnswer = openSecret(assessment.expectedAnswer)
         }
       } else {
         sessionId = null
@@ -431,15 +420,8 @@ export async function POST(req: NextRequest) {
       ? `LEARNING STATE (compact): stage=${learningState.currentStage}; level=${learningState.currentLevel}; understood=${learningState.understoodConcepts.slice(-5).join(", ") || "—"}; struggling=${learningState.strugglingConcepts.slice(-5).join(", ") || "—"}; next=${learningState.nextRecommendedAction}`
       : ""
 
-    const pendingCheck =
-      action === "submit_answer" && lastQuestion
-        ? `PENDING CHECK: questionId=${lastQuestion.questionId || "?"}; expectedAnswer=${lastQuestion.expectedAnswer || "(judge qualitatively)"}; prompt=${lastQuestion.prompt || ""}`
-        : ""
-
-    const answerLine =
-      action === "submit_answer" && hasAnswer
-        ? `STUDENT ANSWER PAYLOAD: questionId=${String((answer as { questionId?: string }).questionId || "")}; text=${String((answer as { text?: string }).text || "")}`
-        : ""
+    // Sent on every turn, so questions, hints and follow-ups never lose the assessment
+    const assessmentBlock = assessment ? describeAssessment(assessment) : ""
 
     const userContent =
       buildTutorUserContent({
@@ -454,8 +436,7 @@ export async function POST(req: NextRequest) {
       }) +
       (stateSummary ? `\n\n${stateSummary}` : "") +
       (adapt ? `\n\n${adapt}` : "") +
-      (pendingCheck ? `\n\n${pendingCheck}` : "") +
-      (answerLine ? `\n\n${answerLine}` : "")
+      (assessmentBlock ? `\n\n${assessmentBlock}` : "")
 
     // ---- Only a couple of answers at a time per student (a second tab is fine) ----
     slot = await acquireGenerationSlot(supabase, TUTOR_PROTECTION.concurrent, 90)
@@ -471,16 +452,17 @@ export async function POST(req: NextRequest) {
     // Stops if the student leaves (req.signal) so nothing is wasted or saved twice.
     const abort = new AbortController()
     req.signal.addEventListener("abort", () => abort.abort(), { once: true })
-    // Long lessons need more wall-clock time; stay under Vercel maxDuration (60s).
-    const streamTimeoutMs =
-      action === "start_lesson" ? 55000 : action === "submit_answer" ? 50000 : 45000
-    const started = await streamGemini({
-      systemInstruction,
-      parts: [{ text: userContent }],
-      maxOutputTokens: tokenBudgetFor(action),
-      timeoutMs: streamTimeoutMs,
-      signal: abort.signal,
-    })
+    // One time budget for the whole answer, inside Vercel's maxDuration (60s)
+    const deadline = t0 + 55000
+    const ask = (text: string) =>
+      streamGemini({
+        systemInstruction,
+        parts: [{ text }],
+        maxOutputTokens: tokenBudgetFor(action),
+        timeoutMs: Math.max(8000, deadline - Date.now()),
+        signal: abort.signal,
+      })
+    const started = await ask(userContent)
 
     if (!started.ok) {
       console.error("Tutor error:", started.error)
@@ -496,9 +478,19 @@ export async function POST(req: NextRequest) {
     slot = null // from here the stream owns the slot
 
     const model = started.model
-    const startedChunks = started.chunks
+    const cutStatus: CutStatus = { cut: false, continuations: 0 }
+    const startedChunks = completeReply({
+      first: started,
+      status: cutStatus,
+      cancelled: () => abort.signal.aborted,
+      more: async (soFar) => {
+        if (deadline - Date.now() < 10000) return null
+        const next = await ask(continuationPrompt(userContent, soFar))
+        return next.ok ? next : null
+      },
+    })
     const userIdForSave = user.id
-    const incomingLastQuestion = lastQuestion
+    const openAssessment = assessment
     const learningStateAtStart = learningState
     const finalSessionId = sessionId
 
@@ -509,6 +501,8 @@ export async function POST(req: NextRequest) {
       let evaluation = null as ReturnType<typeof parseEvaluation>
       let reply = ""
       let statePatch: Partial<LearningState> | undefined
+      let rawCheck: unknown = null
+      let marking: { answered?: unknown; revised?: unknown } = {}
       let parseOk = true
 
       // The AI wrapped the format in a code fence: unwrap and read it as normal
@@ -523,14 +517,16 @@ export async function POST(req: NextRequest) {
 
       if (outcome.mode === "markers") {
         reply = outcome.reply
-        evaluation = outcome.evaluationText ? parseEvaluation(parseJson(outcome.evaluationText)) : null
+        const rawEvaluation = outcome.evaluationText
+          ? parseJson<Record<string, unknown>>(outcome.evaluationText)
+          : null
+        evaluation = parseEvaluation(rawEvaluation)
+        marking = rawEvaluation ?? {}
         const st = outcome.stateText
           ? parseJson<{ statePatch?: Partial<LearningState>; check?: unknown }>(outcome.stateText)
           : null
         statePatch = st?.statePatch
-        if (st?.check && typeof st.check === "object") {
-          blocks = parseLessonBlocks([{ ...(st.check as object), type: "understanding_check" }])
-        }
+        rawCheck = st?.check ?? null
       } else if (outcome.mode === "json") {
         // Older JSON-style answer
         const parsed = parseJson<{
@@ -552,6 +548,8 @@ export async function POST(req: NextRequest) {
         }
         blocks = parseLessonBlocks(parsed.blocks)
         evaluation = parseEvaluation(parsed.evaluation)
+        marking = (parsed.evaluation as typeof marking) ?? {}
+        rawCheck = blocks.find((b) => b.type === "understanding_check") ?? null
         const fromBlocks = blocksToMarkdown(blocks)
         const fromMd = typeof parsed.replyMarkdown === "string" ? parsed.replyMarkdown.trim() : ""
         reply = fromBlocks || fromMd
@@ -563,8 +561,17 @@ export async function POST(req: NextRequest) {
         parseOk = false
       }
 
-      if (!reply.trim() && blocks.some((b) => b.type === "understanding_check")) {
-        reply = "Your turn — try the check below."
+      // A marking only counts when there is an assessment for it to belong to
+      let finished: Assessment["results"][number] | null = null
+      let current = openAssessment
+      if (evaluation && openAssessment) {
+        const applied = applyMarking(openAssessment, { ...marking, result: evaluation.result })
+        current = applied.assessment
+        finished = applied.finished
+        if (applied.accepted) evaluation = { ...evaluation, questionId: openAssessment.questionId }
+        else evaluation = null
+      } else {
+        evaluation = null
       }
 
       // Remember a wrong idea the marking found, so later turns watch for it
@@ -587,14 +594,7 @@ export async function POST(req: NextRequest) {
         // count one answer twice (and could wrongly reach "mastered").
         nextState = mergeLearningState(nextState, statePatch && { ...statePatch, recentPerformance: undefined })
         if (evaluation) {
-          const mapped =
-            evaluation.result === "correct"
-              ? "correct"
-              : evaluation.result === "partially_correct"
-                ? "partial"
-                : "incorrect"
           nextState = mergeLearningState(nextState, {
-            recentPerformance: [{ questionId: evaluation.questionId || "check", result: mapped }],
             nextRecommendedAction:
               evaluation.recommendedAction === "explain_differently"
                 ? "explain_differently"
@@ -606,15 +606,21 @@ export async function POST(req: NextRequest) {
             currentStage: "evaluate",
           })
         }
+        if (finished && current) {
+          const id = current.questionId
+          nextState.recentPerformance = [
+            // a corrected marking replaces the earlier one
+            ...nextState.recentPerformance.filter((p) => p.questionId !== id),
+            { questionId: id, result: finished === "partially_correct" ? ("partial" as const) : finished },
+          ].slice(-20)
+        }
       }
 
       // The verdict card shows "Correct!" etc. at the top, so the text must not repeat it
       if (evaluation) reply = stripLeadingVerdict(reply)
 
       if (!reply.trim()) {
-        reply =
-          evaluation?.feedback ||
-          "Let me know what part you want to go over, or pick an option below if there is a check."
+        reply = evaluation?.feedback || "Tell me which part you want to go over."
       }
 
       // Final safety: never leak JSON-looking strings
@@ -631,7 +637,7 @@ export async function POST(req: NextRequest) {
       const openCodeFence = fenceCount % 2 === 1
       // Classic token-limit cut: numbered heading that never closed its bold
       const cutNumberedHeading = /\n\s*\d+\.\s+\*\*[^*\n]{0,60}$/.test(trimmed)
-      const looksTruncated = openBoldAtEnd || openCodeFence || cutNumberedHeading
+      const looksTruncated = cutStatus.cut || openBoldAtEnd || openCodeFence || cutNumberedHeading
 
       // Coverage guides later sessions only. It never marks a topic complete.
       if (nextState && materialIdStr) {
@@ -644,28 +650,17 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      // Track the open question for the next submit_answer (answer key is stored encrypted)
-      const checkBlock = blocks.find((b) => b.type === "understanding_check")
-      const nextLastQuestion =
-        checkBlock && checkBlock.type === "understanding_check"
-          ? {
-              questionId: checkBlock.questionId,
-              expectedAnswer: checkBlock.expectedAnswer || null,
-              prompt: checkBlock.prompt,
-              // Saved so the question can be shown again when the student reopens the topic
-              answerType: checkBlock.answerType,
-              options: checkBlock.options ?? null,
-            }
-          : action === "submit_answer"
-            ? null
-            : incomingLastQuestion
-      const savedLastQuestion = nextLastQuestion
-        ? {
-            ...nextLastQuestion,
-            expectedAnswer: sealSecret(
-              typeof nextLastQuestion.expectedAnswer === "string" ? nextLastQuestion.expectedAnswer : null
-            ),
-          }
+      // A new set of questions replaces the old one only when nothing is left unanswered
+      const wantsReplace = Boolean((rawCheck as { replace?: unknown } | null)?.replace)
+      const mayReplace = !current || current.closed || wantsReplace || action === "start_lesson"
+      const fresh = mayReplace ? newAssessment(rawCheck, `a-${Date.now()}`) : null
+      if (fresh) {
+        current = fresh
+        // Written into the chat itself, so it is saved and shown again like any message
+        reply = `${reply}\n\n${formatAssessment(fresh)}`
+      }
+      const savedLastQuestion = current
+        ? { ...current, expectedAnswer: sealSecret(current.expectedAnswer) }
         : null
 
       // Persist session (soft-fail)
@@ -727,7 +722,7 @@ export async function POST(req: NextRequest) {
         durationMs: Date.now() - t0,
         ok: true,
         retrievedChunks: retrievalCount,
-        hadBlocks: blocks.length > 0,
+        hadBlocks: Boolean(fresh),
         hadEvaluation: Boolean(evaluation),
         validationFailed: !parseOk,
       })
@@ -749,7 +744,7 @@ export async function POST(req: NextRequest) {
               strugglingConcepts: nextState.strugglingConcepts.slice(-8),
             }
           : null,
-        lesson: blocks.length ? { topicTitle: topicStr, blocks: publicBlocks(blocks) } : null,
+        lesson: null,
         evaluation,
       }
     }
@@ -772,18 +767,23 @@ export async function POST(req: NextRequest) {
           const parser = new TutorStreamParser({
             onContent: (text, full) => send("content", { text, full }),
             onEvaluationText: (json) => {
-              const ev = json ? parseEvaluation(parseJson(json)) : null
-              if (ev) {
+              const raw = json ? parseJson<{ revised?: unknown }>(json) : null
+              const ev = parseEvaluation(raw)
+              if (ev && assessment && (!assessment.closed || raw?.revised === true)) {
                 sentEvaluation = true
                 send("evaluation", ev)
               }
             },
           })
           for await (const piece of startedChunks) parser.feed(piece)
+          if (cutStatus.cut || cutStatus.continuations) {
+            console.warn(
+              JSON.stringify({ type: "tutor_cut", action, model, ...cutStatus })
+            )
+          }
 
           const payload = await finalizeTurn(parser.finish())
           if (payload.evaluation && !sentEvaluation) send("evaluation", payload.evaluation)
-          if (payload.lesson) send("lesson", payload.lesson)
           if (payload.state) send("state", payload.state)
           send("done", payload)
         } catch (err) {
