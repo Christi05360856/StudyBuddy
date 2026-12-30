@@ -11,6 +11,7 @@ import {
   buildTutorUserContent,
   normalizeLevel,
 } from "@/lib/ai/tutor-policy"
+import { adaptationNote, detectSubject, teachingGuide } from "@/lib/ai/teaching"
 import { formatChunksForTutor, retrieveMaterialChunks } from "@/lib/ai/retrieval"
 import {
   buildTopicScope,
@@ -104,7 +105,7 @@ function actionInstructions(action: TutorAction): string {
   switch (action) {
     case "start_lesson":
       return `ACTION: start_lesson
-Open the topic. Orient briefly, explain the core idea, demonstrate with one example, then include ONE understanding_check (multiple choice with 3–4 options when possible).
+Teach the topic fully, in order: what it is; why it matters; how it works (in parts); a worked example or realistic scenario; a common mistake; a short summary. Then include ONE understanding_check (multiple choice with 3–4 options when possible).
 Do not reveal the correct option in the visible content. Put the correct option id or short key in expectedAnswer on that block only.`
     case "submit_answer":
       return `ACTION: submit_answer
@@ -325,7 +326,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const systemInstruction =
+    const baseInstruction =
       buildTutorSystemInstruction(teachingLevel) +
       `\n\n${TOPIC_BOUNDARY_RULES}` +
       `\n\n${actionInstructions(action)}\n\n${streamProtocolSpec()}`
@@ -422,6 +423,10 @@ export async function POST(req: NextRequest) {
     // The study summary describes the WHOLE note, so it is only used when no passages were found
     const notesForTutor = sourceBlock || summaryNotes
 
+    const subject = detectSubject(splitTopic(topicStr).name, courseLabel, materialTitle)
+    const systemInstruction = `${baseInstruction}\n\n${teachingGuide(subject)}`
+    const adapt = adaptationNote(learningState, action)
+
     const stateSummary = learningState
       ? `LEARNING STATE (compact): stage=${learningState.currentStage}; level=${learningState.currentLevel}; understood=${learningState.understoodConcepts.slice(-5).join(", ") || "—"}; struggling=${learningState.strugglingConcepts.slice(-5).join(", ") || "—"}; next=${learningState.nextRecommendedAction}`
       : ""
@@ -448,6 +453,7 @@ export async function POST(req: NextRequest) {
         userTurns: recent.filter((m) => m.role === "user").length,
       }) +
       (stateSummary ? `\n\n${stateSummary}` : "") +
+      (adapt ? `\n\n${adapt}` : "") +
       (pendingCheck ? `\n\n${pendingCheck}` : "") +
       (answerLine ? `\n\n${answerLine}` : "")
 
@@ -559,6 +565,20 @@ export async function POST(req: NextRequest) {
 
       if (!reply.trim() && blocks.some((b) => b.type === "understanding_check")) {
         reply = "Your turn — try the check below."
+      }
+
+      // Remember a wrong idea the marking found, so later turns watch for it
+      if (evaluation?.misconception?.detected && evaluation.misconception.label) {
+        statePatch = {
+          ...statePatch,
+          misconceptions: [
+            {
+              concept: evaluation.misconception.label,
+              description: evaluation.misconception.explanation || "",
+              evidence: textMessage.slice(0, 200),
+            },
+          ],
+        }
       }
 
       let nextState = learningStateAtStart
