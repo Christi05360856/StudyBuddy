@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { BottomNav } from "@/components/bottom-nav"
 import { ArrowDown, ArrowUp, Crown, Sparkles, Users } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { formatStudyHours } from "@/lib/active-time"
 import { cn } from "@/lib/utils"
 import { ListPageSkeleton } from "@/components/ui/skeleton"
@@ -496,7 +497,7 @@ export default function RanksPage() {
     const init = async () => {
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await getUserSafe()
       if (!user) {
         setLoading(false)
         return
