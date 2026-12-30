@@ -18,7 +18,6 @@ import { useMarkStudied } from "@/hooks/use-mark-studied"
 import { ReflectionSheet } from "@/components/reflection-sheet"
 import {
   EvaluationCard,
-  UnderstandingCheckCard,
   TutorBubble,
   TutorThinking,
   TopicListSkeleton,
@@ -45,15 +44,6 @@ type Message = {
     feedback: string
     misconception?: { detected: boolean; label?: string; explanation?: string }
   } | null
-  check?: {
-    questionId: string
-    prompt: string
-    answerType: "single_choice" | "short_text"
-    options?: { id: string; text: string }[]
-  } | null
-  /** When set, the check on this message is locked after answer */
-  checkLocked?: boolean
-  selectedAnswer?: string
   /** Stream stopped early (token/time limit or network) */
   incomplete?: boolean
   /** Student prompt that produced this assistant reply — powers the retry control */
@@ -220,21 +210,6 @@ function CourseFolders() {
 }
 
 
-function extractCheck(data: {
-  lesson?: { blocks?: { type?: string; questionId?: string; prompt?: string; answerType?: string; options?: { id: string; text: string }[] }[] }
-}): Message["check"] {
-  const blocks = data?.lesson?.blocks
-  if (!Array.isArray(blocks)) return null
-  const c = blocks.find((b) => b.type === "understanding_check")
-  if (!c || !c.prompt || !c.questionId) return null
-  return {
-    questionId: c.questionId,
-    prompt: c.prompt,
-    answerType: c.answerType === "short_text" ? "short_text" : "single_choice",
-    options: c.options,
-  }
-}
-
 async function readTutorResponse(
   res: Response,
   onPartial?: (full: string) => void,
@@ -321,34 +296,6 @@ const MAX_MESSAGE_CHARS = 4000
 
 const LESSON_LEVELS: LessonLevel[] = ["very_simple", "standard", "advanced", "exam_ready"]
 
-/** Rebuilds the open question from what the server saved, or null when there is none. */
-function restoreCheck(raw: unknown): Message["check"] {
-  if (!raw || typeof raw !== "object") return null
-  const q = raw as {
-    questionId?: unknown
-    prompt?: unknown
-    answerType?: unknown
-    options?: unknown
-  }
-  if (typeof q.questionId !== "string" || typeof q.prompt !== "string" || !q.prompt) return null
-  const options = Array.isArray(q.options)
-    ? q.options
-        .map((o) => {
-          const item = o as { id?: unknown; text?: unknown }
-          return typeof item?.id === "string" && typeof item?.text === "string"
-            ? { id: item.id, text: item.text }
-            : null
-        })
-        .filter((o): o is { id: string; text: string } => o !== null)
-    : []
-  if (q.answerType === "short_text") {
-    return { questionId: q.questionId, prompt: q.prompt, answerType: "short_text" }
-  }
-  // Questions saved before options were stored cannot be shown again
-  if (options.length === 0) return null
-  return { questionId: q.questionId, prompt: q.prompt, answerType: "single_choice", options }
-}
-
 /** Undo a turn that failed: drop the unfinished tutor bubble and the student's own bubble. */
 function rollbackTurn(prev: Message[], userText: string | null): Message[] {
   const next = [...prev]
@@ -397,8 +344,6 @@ function TutorContent() {
   const [courseId, setCourseId] = useState<string | null>(null)
   const resumeTopic = searchParams.get("topic") // set by "Continue learning"
   const autoStarted = useRef(false)
-  const [pendingCheck, setPendingCheck] = useState<Message["check"]>(null)
-  const [checkBusy, setCheckBusy] = useState(false)
   const [thinkingMode, setThinkingMode] = useState<ThinkingMode>("default")
   const [sendError, setSendError] = useState<string | null>(null)
   const [isTouch, setIsTouch] = useState(false) // phones/tablets: Enter = new line
@@ -544,8 +489,7 @@ function TutorContent() {
     })
   }
 
-  // keepPending: a side question (hint, recap, follow-up) must not make an unanswered check disappear
-  const applyTutorData = (data: Record<string, unknown>, keepPending = false) => {
+  const applyTutorData = (data: Record<string, unknown>) => {
     if (typeof data.sessionId === "string" && data.sessionId) setSessionId(data.sessionId)
     const replyText = String(data.reply || "")
     if (looksLikeJson(replyText)) {
@@ -554,9 +498,6 @@ function TutorContent() {
       )
     }
     const incomplete = Boolean(data.incomplete)
-    const check =
-      extractCheck(data as Parameters<typeof extractCheck>[0]) ?? (keepPending ? pendingCheck : null)
-    setPendingCheck(check)
     const st = stageFrom(data as { state?: { currentStage?: string } | null })
     if (st) setLessonStage(st)
     setMessages((prev) => {
@@ -568,7 +509,6 @@ function TutorContent() {
             role: "assistant",
             content: replyText || "No reply.",
             createdAt: last.createdAt || Date.now(),
-            check,
             evaluation: (data.evaluation as Message["evaluation"]) || null,
             incomplete,
             retryPrompt: last.retryPrompt,
@@ -582,7 +522,6 @@ function TutorContent() {
           role: "assistant",
           content: replyText || "No reply.",
           createdAt: Date.now(),
-          check,
           evaluation: (data.evaluation as Message["evaluation"]) || null,
           incomplete,
         },
@@ -680,8 +619,6 @@ function TutorContent() {
       if (!ok || !data.reply) throw new Error(String(data.error || "Retry failed"))
       if (typeof data.sessionId === "string" && data.sessionId) setSessionId(data.sessionId)
       const replyText = String(data.reply || "")
-      const check = extractCheck(data as Parameters<typeof extractCheck>[0])
-      if (check) setPendingCheck(check)
       const st = stageFrom(data as { state?: { currentStage?: string } | null })
       if (st) setLessonStage(st)
       setMessages((prev) => {
@@ -690,7 +627,6 @@ function TutorContent() {
           role: "assistant",
           content: replyText || "No reply.",
           createdAt: Date.now(),
-          check,
           evaluation: (data.evaluation as Message["evaluation"]) || null,
           incomplete: Boolean(data.incomplete),
           retryPrompt: prompt,
@@ -733,7 +669,6 @@ function TutorContent() {
     setPhase("chat")
     setMessages([])
     setSessionId(null)
-    setPendingCheck(null)
     setLessonStage(null)
     setSendError(null)
     setLoading(true)
@@ -767,7 +702,7 @@ function TutorContent() {
           )
           const { data: sess } = await supabase
             .from("tutor_sessions")
-            .select("id, current_stage, last_question, preferred_level")
+            .select("id, current_stage, preferred_level")
             .eq("material_id", materialId)
             .eq("topic", topic)
             .order("updated_at", { ascending: false })
@@ -779,17 +714,6 @@ function TutorContent() {
             const savedLevel = String(sess.preferred_level || "") as LessonLevel
             if (LESSON_LEVELS.includes(savedLevel)) setLevel(savedLevel)
 
-            // Bring back the question the student had not answered yet
-            const restored = restoreCheck(sess.last_question)
-            const lastSaved = ordered[ordered.length - 1]
-            if (restored && lastSaved?.role === "assistant") {
-              setPendingCheck(restored)
-              setMessages((prev) => {
-                const last = prev[prev.length - 1]
-                if (!last || last.role !== "assistant") return prev
-                return [...prev.slice(0, -1), { ...last, check: restored }]
-              })
-            }
           }
           setLoading(false)
           return
@@ -864,7 +788,6 @@ function TutorContent() {
     setActiveTopic(null)
     setMessages([])
     setSessionId(null)
-    setPendingCheck(null)
     setLessonStage(null)
     setOutlineOpen(false)
     setInput("")
@@ -888,15 +811,6 @@ function TutorContent() {
   const send = async (preset?: string) => {
     const text = (preset ?? input).trim()
     if (!text || loading) return
-
-    // A typed answer to an open "type your answer" question is checked as an answer
-    if (preset === undefined && pendingCheck?.answerType === "short_text" && !checkBusy) {
-      if (text.length <= MAX_MESSAGE_CHARS) {
-        setInput("")
-        void submitCheckAnswer(pendingCheck.questionId, text, true)
-        return
-      }
-    }
 
     if (text.length > MAX_MESSAGE_CHARS) {
       setSendError(`That message is too long (max ${MAX_MESSAGE_CHARS} characters). Please shorten it.`)
@@ -943,7 +857,7 @@ function TutorContent() {
         (ev) => patchLastAssistant({ evaluation: ev as unknown as Message["evaluation"] })
       )
       if (!ok) throw new Error(String(data.error || "Failed"))
-      applyTutorData(data, true)
+      applyTutorData(data)
     } catch (err) {
       // Put the student's text back in the box (even if they started typing something else)
       setInput((prev) => (prev.trim() ? `${text}\n${prev}` : text))
@@ -1000,87 +914,12 @@ function TutorContent() {
         (ev) => patchLastAssistant({ evaluation: ev as unknown as Message["evaluation"] })
       )
       if (!ok) throw new Error(String(data.error || "Failed"))
-      applyTutorData(data, true)
+      applyTutorData(data)
     } catch (err) {
       setMessages((prev) => rollbackTurn(prev, trimmed))
       setSendError((err instanceof Error && err.message) || "Something went wrong. Please try again.")
     } finally {
       setLoading(false)
-    }
-  }
-
-  const submitCheckAnswer = async (questionId: string, text: string, fromComposer = false) => {
-    if (!text.trim() || checkBusy || loading) return
-    setCheckBusy(true)
-    setSendError(null)
-    const answerLine = `ANS: ${text.trim()}`
-    const checkSnapshot = messages[messages.length - 1]?.check ?? pendingCheck
-    setMessages((prev) => {
-      const next = prev.map((m, idx) =>
-        idx === prev.length - 1 && m.check
-          ? { ...m, checkLocked: true, selectedAnswer: text.trim() }
-          : m
-      )
-      return [...next, { role: "user" as const, content: answerLine, createdAt: Date.now() }]
-    })
-    setPendingCheck(null)
-    setLoading(true)
-    setThinkingMode("submit_answer")
-    try {
-      const answerPrompt = text.trim()
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: "…",
-          createdAt: Date.now(),
-          retryPrompt: answerPrompt,
-          retryAction: "student_message",
-        },
-      ])
-      const res = await fetch("/api/tutor", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "submit_answer",
-          stream: true,
-          sessionId,
-          message: answerPrompt,
-          answer: { questionId, text: answerPrompt },
-          level,
-          context,
-          studentName,
-          history: messages.slice(-6),
-          materialId,
-          topic: activeTopic || "general",
-          topics,
-        }),
-      })
-      const { ok, data } = await readTutorResponse(
-        res,
-        (full) => patchLastAssistant({ content: full }),
-        (ev) => patchLastAssistant({ evaluation: ev as unknown as Message["evaluation"] })
-      )
-      if (!ok) throw new Error(String(data.error || "Failed"))
-      applyTutorData(data)
-    } catch (err) {
-      // Give the question back so the student can answer again
-      setMessages((prev) =>
-        rollbackTurn(prev, answerLine).map((m, idx, arr) =>
-          idx === arr.length - 1 && m.check
-            ? { ...m, checkLocked: false, selectedAnswer: undefined }
-            : m
-        )
-      )
-      setPendingCheck(checkSnapshot)
-      // A typed answer goes back into the box so nothing is lost
-      if (fromComposer) setInput((prev) => (prev.trim() ? `${text.trim()}\n${prev}` : text.trim()))
-      setSendError(
-        (err instanceof Error && err.message) || "Could not check that answer. Please try again."
-      )
-    } finally {
-      setLoading(false)
-      setCheckBusy(false)
     }
   }
 
@@ -1298,17 +1137,6 @@ function TutorContent() {
                     retryDisabled={loading}
                   />
                 )}
-                {m.role === "assistant" &&
-                  m.check &&
-                  (m.checkLocked || (i === messages.length - 1 && pendingCheck)) && (
-                    <UnderstandingCheckCard
-                      check={m.check}
-                      disabled={checkBusy || loading}
-                      locked={Boolean(m.checkLocked)}
-                      selectedText={m.selectedAnswer}
-                      onAnswer={(qid, text) => void submitCheckAnswer(qid, text)}
-                    />
-                  )}
               </div>
             )})}
             {loading &&
@@ -1333,6 +1161,7 @@ function TutorContent() {
                   [
                     { label: "Explain simpler", action: "request_reexplanation" as const, text: "Explain this more simply with a different example" },
                     { label: "Hint", action: "request_hint" as const, text: "Give me a hint — not the full answer" },
+                    { label: "Test me", action: "student_message" as const, text: "Test my understanding of this topic with a few questions" },
                     { label: "Recap", action: "recap" as const, text: "Recap the key points so far" },
                     { label: "Worked example", action: "student_message" as const, text: "Work through a calculation or procedure step by step with an example" },
                   ] as const
