@@ -2,6 +2,7 @@
 /**
  * Phase 3 — Structured learning state (separate from chat transcript).
  */
+import type { CoverageEntry } from "./topic-scope"
 
 export const TUTOR_STAGES = [
   "orient",
@@ -30,6 +31,8 @@ export type LearningState = {
   misconceptions: { concept: string; description: string; evidence: string }[]
   recentPerformance: { questionId: string; result: PerformanceResult }[]
   nextRecommendedAction: "continue" | "explain_differently" | "give_hint" | "practice" | "recap"
+  /** Batch 3: how far this session explained each topic (guides teaching, never completes it) */
+  coverage?: CoverageEntry[]
   updatedAt: string
 }
 
