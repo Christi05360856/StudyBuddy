@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { getLiveStudy, whenSaved } from "@/lib/active-time"
 import { lagosToday } from "@/lib/streak"
 
@@ -29,7 +30,7 @@ export function useTodayStudyTime() {
     if (!userId.current) {
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await getUserSafe()
       userId.current = user?.id ?? null
     }
     if (!userId.current) return
