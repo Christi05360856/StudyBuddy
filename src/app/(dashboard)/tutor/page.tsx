@@ -570,7 +570,10 @@ function TutorContent() {
       const apiAction =
         action === "start_lesson"
           ? "start_lesson"
-          : action === "request_hint" || action === "request_reexplanation" || action === "recap"
+          : action === "request_hint" ||
+              action === "request_reexplanation" ||
+              action === "recap" ||
+              action === "continue"
             ? action
             : "student_message"
       const res = await fetch("/api/tutor", {
@@ -871,7 +874,7 @@ function TutorContent() {
   }
 
   const sendAction = async (
-    action: "student_message" | "request_hint" | "request_reexplanation" | "recap",
+    action: "student_message" | "request_hint" | "request_reexplanation" | "recap" | "continue",
     text: string
   ) => {
     const trimmed = text.trim()
@@ -916,7 +919,13 @@ function TutorContent() {
       if (!ok) throw new Error(String(data.error || "Failed"))
       applyTutorData(data)
     } catch (err) {
-      setMessages((prev) => rollbackTurn(prev, trimmed))
+      setMessages((prev) => {
+        const back = rollbackTurn(prev, trimmed)
+        const last = back[back.length - 1]
+        return action === "continue" && last?.role === "assistant"
+          ? [...back.slice(0, -1), { ...last, incomplete: true }]
+          : back
+      })
       setSendError((err instanceof Error && err.message) || "Something went wrong. Please try again.")
     } finally {
       setLoading(false)
@@ -1135,6 +1144,16 @@ function TutorContent() {
                         : undefined
                     }
                     retryDisabled={loading}
+                    onContinue={
+                      i === messages.length - 1
+                        ? () => {
+                            setMessages((prev) =>
+                              prev.map((x, n) => (n === i ? { ...x, incomplete: false } : x))
+                            )
+                            void sendAction("continue", "Continue from where you stopped")
+                          }
+                        : undefined
+                    }
                   />
                 )}
               </div>
