@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/client"
 import { getUserSafe } from "@/lib/auth-user"
 import { LAST_RESULT_KEY, type LastResult, type ReviewItem } from "@/lib/quiz-review"
 import { buildAttemptPaper, type QuizQuestion } from "@/lib/quiz-shuffle"
+import { groupTopics, splitTopic } from "@/lib/material-units"
 import { StudySessionTracker } from "@/components/study-session-tracker"
 import { useMarkStudied } from "@/hooks/use-mark-studied"
 
@@ -58,6 +59,8 @@ function QuizContent() {
   const [pool, setPool] = useState<Question[]>([])
   // Which note this quiz belongs to (shown so students know it is not mixed with other notes)
   const [materialTitle, setMaterialTitle] = useState<string>("")
+  // Large documents: quiz on one unit, or "" for all of them
+  const [unit, setUnit] = useState("")
   // true when the quiz only has the questions the student missed before
   const [retryMode, setRetryMode] = useState(false)
 
@@ -178,9 +181,20 @@ function QuizContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [materialId, retryAttemptId])
 
+  const units = retryMode
+    ? []
+    : groupTopics(pool.map((q) => q.topic ?? ""))
+        .map((g) => g.unit)
+        .filter((u): u is string => u !== null)
+        // "Unit 2" before "Unit 10"
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const inUnit = (q: Question, u: string) => !u || splitTopic(q.topic ?? "").unit === u
+  // The questions this attempt draws from
+  const chosen = pool.filter((q) => inUnit(q, unit))
+
   // The student pressed "Start": fresh random paper every attempt
   const startQuiz = () => {
-    const finalCount = clampCount(count, pool.length)
+    const finalCount = clampCount(count, chosen.length)
     const finalMinutes = clampMinutes(minutes)
 
     if (!retryMode) {
@@ -192,7 +206,7 @@ function QuizContent() {
     }
 
     // New question order + shuffled options every time (not the same paper)
-    const paper = buildAttemptPaper(pool as QuizQuestion[], finalCount)
+    const paper = buildAttemptPaper(chosen as QuizQuestion[], finalCount)
     setQuestions(paper)
     setAnswers({})
     setFlagged(new Set())
@@ -328,7 +342,7 @@ function QuizContent() {
 
   // ----- Setup screen: the student chooses how many questions and how long -----
   if (!started) {
-    const total = pool.length
+    const total = chosen.length
     const minCount = Math.min(5, total)
     const timerChips = [5, 10, 15, 20, 30, 45, 60]
     const customValue = parseInt(customText, 10)
@@ -348,6 +362,32 @@ function QuizContent() {
               Questions from this note only — not mixed with your other materials.
             </p>
           </div>
+
+          {units.length > 1 && (
+            <div className="bg-card rounded-2xl border border-border p-5 space-y-2">
+              <label htmlFor="quiz-unit" className="font-medium block">
+                Unit
+              </label>
+              <select
+                id="quiz-unit"
+                value={unit}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setUnit(next)
+                  const size = pool.filter((q) => inUnit(q, next)).length
+                  setCount(clampCount(Math.min(defaultCount, size), size))
+                }}
+                className="w-full h-11 rounded-xl border border-border bg-card px-3 text-base"
+              >
+                <option value="">All units</option>
+                {units.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* How many questions */}
           <div className="bg-card rounded-2xl border border-border p-5 space-y-4">
