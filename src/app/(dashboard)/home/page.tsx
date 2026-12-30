@@ -7,6 +7,7 @@ import { Plus, Loader2, ChevronRight, FileText, Flame, Calendar } from "lucide-r
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { computeStreak, daysUntil, lagosToday } from "@/lib/streak"
 import { last7DaysIncludingToday } from "@/lib/badges"
 import { cn } from "@/lib/utils"
@@ -64,7 +65,7 @@ export default function HomePage() {
   const load = async () => {
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = await getUserSafe()
     if (!user) {
       setLoading(false)
       return
