@@ -10,6 +10,8 @@ import { analyzeMaterial } from "@/lib/ai/generate-questions"
 import { extractContent } from "@/lib/extract-content"
 import { buildSourceChunks } from "@/lib/ai/source-text"
 import { replaceMaterialChunks } from "@/lib/ai/retrieval"
+import { processNextUnit } from "@/lib/ai/process-units"
+import { MAX_DOC_CHARS, planUnits } from "@/lib/material-units"
 
 export const maxDuration = 60
 export const runtime = "nodejs"
@@ -22,7 +24,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { materialId } = await req.json()
+    const { materialId, restart } = await req.json()
     if (!materialId || typeof materialId !== "string") {
       return NextResponse.json({ error: "materialId required" }, { status: 400 })
     }
@@ -31,7 +33,7 @@ export async function POST(req: NextRequest) {
 
     const { data: material, error: matError } = await supabase
       .from("materials")
-      .select("id, file_path, user_id")
+      .select("id, file_path, user_id, topics, content_text")
       .eq("id", materialId)
       .single()
 
@@ -61,11 +63,26 @@ export async function POST(req: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer())
-    const extracted = await extractContent(buffer, material.file_path)
+    const extracted = await extractContent(buffer, material.file_path, MAX_DOC_CHARS + 50_000)
     if (!extracted.ok) return fail(extracted.error, 422)
 
     if (extracted.input.type === "inline" && file.size > MAX_INLINE_BYTES) {
       return fail("File too large for AI (max 14MB).", 413)
+    }
+
+    // Large documents: one unit per request (the admin page keeps calling until done)
+    const plan = planUnits(extracted.input)
+    if (plan) {
+      const result = await processNextUnit({
+        supabase,
+        ownerId: String(material.user_id),
+        // restart = first call of a fresh run: treat no unit as finished
+        material: restart ? { ...material, topics: [] } : material,
+        plan,
+        totalPages: extracted.input.type === "pages" ? extracted.input.pages.length : null,
+      })
+      if (!result.ok) return fail(result.error, 503)
+      return NextResponse.json({ success: true, ...result })
     }
 
     await setProgress("writing", 20)
@@ -143,6 +160,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      done: true,
       questionsGenerated: analysis.questions.length,
       topics: analysis.topics?.length ?? 0,
     })
