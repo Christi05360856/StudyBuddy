@@ -19,6 +19,7 @@ import { WeeklyRecap } from "@/components/weekly-recap"
 import { StudyClockMini } from "@/components/study-clock"
 import type { SharedMaterialRow } from "@/lib/share"
 import { readLastStudied, timeAgo } from "@/lib/last-studied"
+import { loadPosition } from "@/lib/progress-sync"
 
 type Course = {
   id: string
@@ -59,7 +60,7 @@ export default function HomePage() {
   const [addingId, setAddingId] = useState<string | null>(null)
   const [addError, setAddError] = useState<string | null>(null)
   // the note the student studied most recently, and when
-  const [lastStudied, setLastStudied] = useState<{ materialId: string; at: number } | null>(null)
+  const [lastStudied, setLastStudied] = useState<{ materialId: string; at: number; topic?: string | null } | null>(null)
   const supabase = createClient()
 
   const load = async () => {
@@ -118,7 +119,11 @@ export default function HomePage() {
 
     // Last studied note: the newest of "opened on this device" and "my latest quiz" (works across devices)
     try {
-      let best = readLastStudied()
+      // Account position first (works on any device), device copy as backup
+      const pos = await loadPosition()
+      let best: { materialId: string; at: number; topic?: string | null } | null = pos
+        ? { materialId: pos.materialId, at: pos.at, topic: pos.topic ?? null }
+        : readLastStudied()
       const { data: lastQuiz } = await supabase
         .from("quiz_attempts")
         .select("material_id, created_at")
@@ -283,7 +288,7 @@ export default function HomePage() {
   const studiedNote = lastStudied ? readyNotes.find((n) => n.id === lastStudied.materialId) : undefined
   const continueNote = studiedNote ?? readyNotes[0]
   const continueHref = studiedNote
-    ? `/tutor?material=${studiedNote.id}`
+    ? `/tutor?material=${studiedNote.id}${lastStudied?.topic ? `&topic=${encodeURIComponent(lastStudied.topic)}` : ""}`
     : continueNote
       ? `/courses/${continueNote.course_id}`
       : "/courses"
@@ -382,6 +387,9 @@ export default function HomePage() {
                 )}
               </div>
               <p className="font-semibold text-base leading-snug truncate">{continueNote.title}</p>
+              {studiedNote && lastStudied?.topic && (
+                <p className="text-sm text-white/90 mt-0.5 truncate">Topic: {lastStudied.topic}</p>
+              )}
               <p className="text-sm text-white/80 mt-1 truncate">
                 {course ? `${course.code}` : "Your course"}
                 {course?.title ? ` · ${course.title}` : ""}
