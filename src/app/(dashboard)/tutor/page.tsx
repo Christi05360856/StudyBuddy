@@ -12,6 +12,7 @@ import { createClient } from "@/lib/supabase/client"
 import { getUserSafe } from "@/lib/auth-user"
 import { savePosition, loadCompleted, markCompleted } from "@/lib/progress-sync"
 import { HeadphonesButton } from "@/components/music/headphones-button"
+import { groupTopics, splitTopic } from "@/lib/material-units"
 import { StudySessionTracker } from "@/components/study-session-tracker"
 import { useMarkStudied } from "@/hooks/use-mark-studied"
 import { ReflectionSheet } from "@/components/reflection-sheet"
@@ -1117,32 +1118,54 @@ function TutorContent() {
               </Button>
             </div>
           ) : (
-            <div className="space-y-2">
-              {topics.map((topic) => {
-                const done = completedTopics.has(topic)
-                return (
-                  <button
-                    key={topic}
-                    onClick={() => startTopic(topic)}
-                    className={cn(
-                      "w-full text-left px-4 py-3.5 rounded-xl border flex items-center gap-3 transition-colors",
-                      done
-                        ? "border-green-200 bg-green-50"
-                        : "border-border bg-card hover:border-primary/40"
-                    )}
-                  >
-                    <div
+            <div className="space-y-3">
+              {groupTopics(topics).map((group, groupIndex) => {
+                const rows = group.topics.map((topic) => {
+                  const done = completedTopics.has(topic)
+                  return (
+                    <button
+                      key={topic}
+                      onClick={() => startTopic(topic)}
                       className={cn(
-                        "w-6 h-6 rounded-full flex items-center justify-center shrink-0",
-                        done ? "bg-success text-white" : "bg-muted"
+                        "w-full text-left px-4 py-3.5 rounded-xl border flex items-center gap-3 transition-colors",
+                        done
+                          ? "border-green-200 bg-green-50"
+                          : "border-border bg-card hover:border-primary/40"
                       )}
                     >
-                      {done ? <Check size={14} /> : null}
+                      <div
+                        className={cn(
+                          "w-6 h-6 rounded-full flex items-center justify-center shrink-0",
+                          done ? "bg-success text-white" : "bg-muted"
+                        )}
+                      >
+                        {done ? <Check size={14} /> : null}
+                      </div>
+                      <span className={cn("text-sm font-medium", done && "text-gray-500")}>
+                        {splitTopic(topic).name}
+                      </span>
+                    </button>
+                  )
+                })
+                // Ordinary notes: a plain list. Large documents: one fold per unit.
+                if (!group.unit) {
+                  return (
+                    <div key="all" className="space-y-2">
+                      {rows}
                     </div>
-                    <span className={cn("text-sm font-medium", done && "text-gray-500")}>
-                      {topic}
-                    </span>
-                  </button>
+                  )
+                }
+                const doneCount = group.topics.filter((t) => completedTopics.has(t)).length
+                return (
+                  <details key={group.unit} open={groupIndex === 0} className="rounded-2xl border border-border p-3">
+                    <summary className="cursor-pointer text-sm font-semibold">
+                      {group.unit}
+                      <span className="ml-2 text-xs font-normal text-gray-500">
+                        {doneCount}/{group.topics.length}
+                      </span>
+                    </summary>
+                    <div className="mt-3 space-y-2">{rows}</div>
+                  </details>
                 )
               })}
             </div>
@@ -1154,8 +1177,11 @@ function TutorContent() {
   }
 
   // Chat phase for a topic — Phase 4 lesson shell
-  const completedCount = completedTopics.size
-  const totalTopics = Math.max(topics.length, 1)
+  // For a large document the outline and progress cover the current unit only
+  const activeUnit = activeTopic ? splitTopic(activeTopic).unit : null
+  const unitTopics = activeUnit ? topics.filter((t) => splitTopic(t).unit === activeUnit) : topics
+  const completedCount = unitTopics.filter((t) => completedTopics.has(t)).length
+  const totalTopics = Math.max(unitTopics.length, 1)
   const progressCurrent = activeTopic && completedTopics.has(activeTopic)
     ? Math.min(completedCount, totalTopics)
     : Math.min(completedCount, totalTopics)
@@ -1178,8 +1204,8 @@ function TutorContent() {
             <ArrowLeft size={20} />
           </button>
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] text-gray-500 truncate">AI Tutor · {materialFileLabel}</p>
-            <p className="font-semibold text-sm truncate">{activeTopic}</p>
+            <p className="text-[11px] text-gray-500 truncate">AI Tutor · {activeUnit || materialFileLabel}</p>
+            <p className="font-semibold text-sm truncate">{activeTopic && splitTopic(activeTopic).name}</p>
           </div>
           <span className="hidden sm:inline-flex text-[10px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-full bg-primary/10 text-primary">
             Interactive lesson
@@ -1199,7 +1225,7 @@ function TutorContent() {
         progressCurrent={progressCurrent}
         progressTotal={totalTopics}
         stageLabel={prettyStage(lessonStage)}
-        topics={topics}
+        topics={unitTopics}
         activeTopic={activeTopic}
         completedTopics={completedTopics}
         disabled={loading}
@@ -1227,7 +1253,7 @@ function TutorContent() {
           </div>
           <p className="text-[11px] text-gray-500 mb-2">Lesson outline</p>
           <TopicOutline
-            topics={topics}
+            topics={unitTopics}
             active={activeTopic}
             completed={completedTopics}
             disabled={loading}
