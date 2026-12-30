@@ -95,7 +95,7 @@ export async function retrieveMaterialChunks(
     .select("chunk_index, content, page_start, page_end, heading")
     .eq("material_id", opts.materialId)
     .order("chunk_index", { ascending: true })
-    .limit(40)
+    .limit(80)
 
   if (error || !all || all.length === 0) return []
 
