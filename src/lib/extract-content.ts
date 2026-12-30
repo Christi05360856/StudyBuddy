@@ -39,7 +39,7 @@ function tidy(text: string): string {
     .trim()
 }
 
-function asText(text: string, kind: FileKind): ExtractResult {
+function asText(text: string, kind: FileKind, maxChars: number): ExtractResult {
   const clean = tidy(text)
   if (clean.length < 40) {
     return {
@@ -48,12 +48,12 @@ function asText(text: string, kind: FileKind): ExtractResult {
         "We could not find readable text in this file. If it only contains pictures, save it as a PDF or upload a clear photo instead.",
     }
   }
-  return { ok: true, input: { type: "text", text: clean.slice(0, MAX_TEXT_CHARS), kind } }
+  return { ok: true, input: { type: "text", text: clean.slice(0, maxChars), kind } }
 }
 
 // PDF: read the text of every page. Returns null when the PDF is a scan (almost no text),
 // so the caller can send the file to the AI as pictures instead.
-async function readPdfPages(buffer: Buffer): Promise<{ page: number; text: string }[] | null> {
+async function readPdfPages(buffer: Buffer, maxChars: number): Promise<{ page: number; text: string }[] | null> {
   const pdf = await getDocumentProxy(new Uint8Array(buffer))
   const { text } = await extractText(pdf, { mergePages: false })
   const pages = (Array.isArray(text) ? text : [text]).map((t, i) => ({ page: i + 1, text: tidy(t) }))
@@ -67,7 +67,7 @@ async function readPdfPages(buffer: Buffer): Promise<{ page: number; text: strin
   let used = 0
   for (const p of pages) {
     if (!p.text) continue
-    if (used + p.text.length > MAX_TEXT_CHARS) break
+    if (used + p.text.length > maxChars) break
     kept.push(p)
     used += p.text.length
   }
@@ -129,7 +129,11 @@ async function readExcel(buffer: Buffer): Promise<string> {
   return parts.join("\n\n")
 }
 
-export async function extractContent(buffer: Buffer, fileName: string): Promise<ExtractResult> {
+export async function extractContent(
+  buffer: Buffer,
+  fileName: string,
+  maxChars: number = MAX_TEXT_CHARS
+): Promise<ExtractResult> {
   const ext = getExtension(fileName)
   const info = FILE_TYPES[ext]
 
@@ -150,7 +154,7 @@ export async function extractContent(buffer: Buffer, fileName: string): Promise<
       case "pdf": {
         // Try to read the text ourselves first. It is much faster than asking the AI to read the file.
         try {
-          const pages = await readPdfPages(buffer)
+          const pages = await readPdfPages(buffer, maxChars)
           if (pages) return { ok: true, input: { type: "pages", pages, kind: "pdf" } }
         } catch (err) {
           console.error("PDF text reading failed, sending file to the AI instead:", err)
@@ -175,22 +179,22 @@ export async function extractContent(buffer: Buffer, fileName: string): Promise<
 
       case "word": {
         const result = await mammoth.extractRawText({ buffer })
-        return asText(result.value, "word")
+        return asText(result.value, "word", maxChars)
       }
 
       case "legacy-word": {
         const doc = await new WordExtractor().extract(buffer)
-        return asText(doc.getBody(), "legacy-word")
+        return asText(doc.getBody(), "legacy-word", maxChars)
       }
 
       case "powerpoint":
-        return asText(await readPowerPoint(buffer), "powerpoint")
+        return asText(await readPowerPoint(buffer), "powerpoint", maxChars)
 
       case "excel":
-        return asText(await readExcel(buffer), "excel")
+        return asText(await readExcel(buffer), "excel", maxChars)
 
       case "text":
-        return asText(buffer.toString("utf-8"), "text")
+        return asText(buffer.toString("utf-8"), "text", maxChars)
     }
   } catch (err) {
     console.error("extractContent error:", err)
