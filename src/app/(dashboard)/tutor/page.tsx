@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { Send, ArrowLeft, Check, Folder, FolderOpen, ChevronDown, FileText } from "lucide-react"
 import Link from "next/link"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { HeadphonesButton } from "@/components/music/headphones-button"
 import { StudySessionTracker } from "@/components/study-session-tracker"
 import { useMarkStudied } from "@/hooks/use-mark-studied"
@@ -97,7 +98,7 @@ function CourseFolders() {
     const load = async () => {
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await getUserSafe()
       if (!user) {
         setLoading(false)
         return
@@ -471,7 +472,7 @@ function TutorContent() {
       setLoadingTopics(true)
 
       // Get the student's first name for the greeting
-      const { data: { user } } = await supabase.auth.getUser()
+      const { data: { user } } = await getUserSafe()
       if (user) {
         const { data: me } = await supabase
           .from("profiles")
