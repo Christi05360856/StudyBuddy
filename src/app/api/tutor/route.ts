@@ -12,6 +12,16 @@ import {
   normalizeLevel,
 } from "@/lib/ai/tutor-policy"
 import { formatChunksForTutor, retrieveMaterialChunks } from "@/lib/ai/retrieval"
+import {
+  buildTopicScope,
+  cleanTopicList,
+  formatScopeForTutor,
+  mergeCoverage,
+  readCoverage,
+  recordTurnCoverage,
+  TOPIC_BOUNDARY_RULES,
+  type CoverageEntry,
+} from "@/lib/ai/topic-scope"
 import { logTutorMetric, classifyTutorFailure } from "@/lib/ai/tutor-metrics"
 import {
   blocksToMarkdown,
@@ -116,6 +126,16 @@ Answer the student directly. Use the teaching cycle only when it helps. If check
   }
 }
 
+/**
+ * Keeps the start AND end of a long message. Cutting only the end made the tutor forget
+ * what it taught last (and what it had asked).
+ */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text
+  const half = Math.floor(max / 2)
+  return `${text.slice(0, half)}\n[...]\n${text.slice(-half)}`
+}
+
 function streamProtocolSpec(): string {
   return `OUTPUT FORMAT — reply in EXACTLY this plain-text layout. Do NOT output JSON for the whole reply and do not wrap anything in code fences.
 
@@ -129,7 +149,8 @@ function streamProtocolSpec(): string {
 Rules:
 - Include the @@EVALUATION section ONLY when ACTION is submit_answer, as ONE line of JSON. result is correct | partially_correct | incorrect. recommendedAction is continue | explain_differently | give_hint | practice. For every other action leave the whole @@EVALUATION section out.
 - @@REPLY is what the student reads. Wherever the ACTION text above says "blocks", write that teaching here as Markdown. Teach directly. Never mention these section names. Never repeat the verdict from the evaluation. Never put the understanding check in the reply text.
-- @@STATE is ONE line of compact JSON. statePatch may contain: currentStage (orient|explain|demonstrate|check|evaluate|adapt|consolidate), currentLevel (very_simple|standard|advanced|exam_ready), understoodConcepts[], strugglingConcepts[], misconceptions[{concept,description,evidence}], recentPerformance[{questionId,result: correct|partial|incorrect}], nextRecommendedAction (continue|explain_differently|give_hint|practice|recap), completedSections[].
+- @@STATE is ONE line of compact JSON. statePatch may contain: currentStage (orient|explain|demonstrate|check|evaluate|adapt|consolidate), currentLevel (very_simple|standard|advanced|exam_ready), understoodConcepts[], strugglingConcepts[], misconceptions[{concept,description,evidence}], nextRecommendedAction (continue|explain_differently|give_hint|practice|recap), completedSections[], coverage[{topic, level: mentioned|introduced|covered, concepts[]}].
+- coverage: list this session's topic and any OTHER listed topic whose ideas your reply touched. Copy topic names exactly. mentioned = named in passing, introduced = basic explanation, covered = substantial explanation. concepts = the specific ideas explained (a few words each).
 - check is null, or ONE understanding check: {"questionId":"q2","prompt":"question text","answerType":"single_choice","options":[{"id":"a","text":"..."},{"id":"b","text":"..."}],"expectedAnswer":"a"}. Wherever the ACTION text says "understanding_check", this check object is it. Never put the answer in the prompt or options.
 - The three marker lines (@@EVALUATION, @@REPLY, @@STATE) must each be alone on their own line.
 - Plain-text math only (no LaTeX $...$).`
@@ -171,6 +192,7 @@ export async function POST(req: NextRequest) {
       sessionId: incomingSessionId,
       action: rawAction,
       answer,
+      topics: clientTopics,
     } = body
 
     const hasAnswer = Boolean(answer && typeof answer === "object")
@@ -232,12 +254,13 @@ export async function POST(req: NextRequest) {
     if (sessionId) {
       const { data: sess } = await supabase
         .from("tutor_sessions")
-        .select("id, state, last_question, preferred_level, current_level, current_stage, topic")
+        .select("id, state, last_question, preferred_level, current_level, current_stage, topic, material_id")
         .eq("id", sessionId)
         .eq("user_id", user.id)
         .maybeSingle()
 
-      if (sess) {
+      // A session belongs to one material and one topic; never carry it into another
+      if (sess && sess.topic === topicStr && (sess.material_id ?? null) === materialIdStr) {
         learningState = {
           ...emptyLearningState({
             sessionId: sess.id,
@@ -303,11 +326,15 @@ export async function POST(req: NextRequest) {
 
     const systemInstruction =
       buildTutorSystemInstruction(teachingLevel) +
+      `\n\n${TOPIC_BOUNDARY_RULES}` +
       `\n\n${actionInstructions(action)}\n\n${streamProtocolSpec()}`
 
     const recent: ChatMessage[] = Array.isArray(history) ? history.slice(-10) : []
     const transcript = recent
-      .map((m) => `${m.role === "user" ? "Student" : "Tutor"}: ${String(m.content).slice(0, 1500)}`)
+      .map(
+        (m, i) =>
+          `${m.role === "user" ? "Student" : "Tutor"}: ${clip(String(m.content), i >= recent.length - 2 ? 3000 : 1500)}`
+      )
       .join("\n\n")
 
     const summaryNotes = typeof context === "string" ? context.slice(0, 8000) : ""
@@ -316,37 +343,70 @@ export async function POST(req: NextRequest) {
         ? studentName.replace(/[^a-zA-Z\u00C0-\u024F' -]/g, "").trim().slice(0, 30)
         : ""
 
+    // ---- Course structure and material, read from the database (not from the browser) ----
     let sourceBlock = ""
     let retrievalCount = 0
+    let registeredTopics: string[] = []
+    let materialTitle = ""
+    let courseLabel = ""
+    let earlierCoverage: CoverageEntry[] = []
     if (materialIdStr) {
       const { data: mat } = await supabase
         .from("materials")
-        .select("id")
+        .select("id, title, topics, course_id")
         .eq("id", materialIdStr)
         .eq("user_id", user.id)
         .maybeSingle()
       if (mat) {
-        const query = [topicStr, textMessage].filter(Boolean).join(" ").slice(0, 300)
-        const chunks = await retrieveMaterialChunks(supabase, {
-          materialId: materialIdStr,
-          query,
-          limit: 6,
-        })
+        materialTitle = String(mat.title || "")
+        registeredTopics = cleanTopicList(mat.topics)
+
+        // A generic instruction ("teach me this thoroughly, with a worked example...") would pull
+        // in passages that match those words, so a new lesson or recap searches by topic only.
+        const byTopicOnly = action === "start_lesson" || action === "recap"
+        const query = [topicStr, byTopicOnly ? "" : textMessage].filter(Boolean).join(" ").slice(0, 300)
+
+        const [chunks, courseRes, sessionsRes] = await Promise.all([
+          retrieveMaterialChunks(supabase, { materialId: materialIdStr, query, limit: 6 }),
+          mat.course_id
+            ? supabase
+                .from("courses")
+                .select("code, title")
+                .eq("id", mat.course_id)
+                .eq("user_id", user.id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          // What earlier sessions on this note already explained (same on every device)
+          supabase
+            .from("tutor_sessions")
+            .select("state")
+            .eq("user_id", user.id)
+            .eq("material_id", materialIdStr)
+            .order("updated_at", { ascending: false })
+            .limit(40),
+        ])
         retrievalCount = chunks.length
         sourceBlock = formatChunksForTutor(chunks)
+        const course = courseRes.data as { code?: string; title?: string | null } | null
+        courseLabel = [course?.code, course?.title].filter(Boolean).join(" – ")
+        earlierCoverage = mergeCoverage(
+          ...(sessionsRes.data ?? []).map((r: { state: unknown }) =>
+            readCoverage((r.state as { coverage?: unknown } | null)?.coverage)
+          )
+        )
       }
     }
 
-    let notesForTutor = ""
-    if (sourceBlock) {
-      notesForTutor =
-        sourceBlock +
-        (summaryNotes
-          ? `\n\n[Study summary — secondary]\n${summaryNotes.slice(0, 2500)}`
-          : "")
-    } else {
-      notesForTutor = summaryNotes
-    }
+    // Some older notes have no saved topics: the page generated a list and sends it along
+    const scope = buildTopicScope({
+      courseLabel,
+      materialTitle,
+      topics: registeredTopics.length ? registeredTopics : cleanTopicList(clientTopics),
+      current: topicStr,
+    })
+
+    // The study summary describes the WHOLE note, so it is only used when no passages were found
+    const notesForTutor = sourceBlock || summaryNotes
 
     const stateSummary = learningState
       ? `LEARNING STATE (compact): stage=${learningState.currentStage}; level=${learningState.currentLevel}; understood=${learningState.understoodConcepts.slice(-5).join(", ") || "—"}; struggling=${learningState.strugglingConcepts.slice(-5).join(", ") || "—"}; next=${learningState.nextRecommendedAction}`
@@ -367,6 +427,7 @@ export async function POST(req: NextRequest) {
         message: textMessage,
         notes: notesForTutor,
         topic: topicStr,
+        courseStructure: formatScopeForTutor(scope, earlierCoverage),
         transcript,
         studentName: name,
         firstMessage: Boolean(firstMessage) || action === "start_lesson",
@@ -488,7 +549,9 @@ export async function POST(req: NextRequest) {
 
       let nextState = learningStateAtStart
       if (nextState) {
-        nextState = mergeLearningState(nextState, statePatch)
+        // Check results come only from the evaluation below. Taking the AI's own copy too would
+        // count one answer twice (and could wrongly reach "mastered").
+        nextState = mergeLearningState(nextState, statePatch && { ...statePatch, recentPerformance: undefined })
         if (evaluation) {
           const mapped =
             evaluation.result === "correct"
@@ -524,6 +587,27 @@ export async function POST(req: NextRequest) {
       if (looksLikeStructuredPayload(reply)) {
         console.error("Tutor reply still looked structured after normalize")
         throw new Error(friendlyTutorFailure())
+      }
+
+      // Only flag *real* cut-offs. Do NOT use "doesn't end with a period": complete answers often
+      // end with a list, table row, colon, or soft close. A cut-off lesson is not "covered".
+      const trimmed = reply.trimEnd()
+      const openBoldAtEnd = /\*\*[^*\n]+$/.test(trimmed) // e.g. "2. **State"
+      const fenceCount = (trimmed.match(/```/g) || []).length
+      const openCodeFence = fenceCount % 2 === 1
+      // Classic token-limit cut: numbered heading that never closed its bold
+      const cutNumberedHeading = /\n\s*\d+\.\s+\*\*[^*\n]{0,60}$/.test(trimmed)
+      const looksTruncated = openBoldAtEnd || openCodeFence || cutNumberedHeading
+
+      // Coverage guides later sessions only. It never marks a topic complete.
+      if (nextState && materialIdStr) {
+        nextState.coverage = recordTurnCoverage({
+          saved: readCoverage(nextState.coverage),
+          report: (statePatch as { coverage?: unknown } | undefined)?.coverage,
+          scope,
+          fullLesson: action === "start_lesson" && !looksTruncated,
+          results: nextState.recentPerformance.map((p) => p.result),
+        })
       }
 
       // Track the open question for the next submit_answer (answer key is stored encrypted)
@@ -613,16 +697,6 @@ export async function POST(req: NextRequest) {
         hadEvaluation: Boolean(evaluation),
         validationFailed: !parseOk,
       })
-
-      // Only flag *real* cut-offs. Do NOT use "doesn't end with a period" —
-      // complete answers often end with a list, table row, colon, or soft close.
-      const trimmed = reply.trimEnd()
-      const openBoldAtEnd = /\*\*[^*\n]+$/.test(trimmed) // e.g. "2. **State"
-      const fenceCount = (trimmed.match(/```/g) || []).length
-      const openCodeFence = fenceCount % 2 === 1
-      // Classic token-limit cut: numbered heading that never closed its bold
-      const cutNumberedHeading = /\n\s*\d+\.\s+\*\*[^*\n]{0,60}$/.test(trimmed)
-      const looksTruncated = openBoldAtEnd || openCodeFence || cutNumberedHeading
 
       return {
         reply,
