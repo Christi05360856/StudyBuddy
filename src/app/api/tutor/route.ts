@@ -22,6 +22,7 @@ import {
   TOPIC_BOUNDARY_RULES,
   type CoverageEntry,
 } from "@/lib/ai/topic-scope"
+import { splitTopic } from "@/lib/material-units"
 import { logTutorMetric, classifyTutorFailure } from "@/lib/ai/tutor-metrics"
 import {
   blocksToMarkdown,
@@ -359,15 +360,22 @@ export async function POST(req: NextRequest) {
         .maybeSingle()
       if (mat) {
         materialTitle = String(mat.title || "")
-        registeredTopics = cleanTopicList(mat.topics)
+        // Large documents: the boundary is the other topics of the SAME unit
+        const { unit, name } = splitTopic(topicStr)
+        registeredTopics = cleanTopicList(
+          (Array.isArray(mat.topics) ? mat.topics : []).filter(
+            (t: unknown) => splitTopic(String(t)).unit === unit
+          )
+        )
+        if (unit) materialTitle = `${materialTitle} — ${unit}`
 
         // A generic instruction ("teach me this thoroughly, with a worked example...") would pull
         // in passages that match those words, so a new lesson or recap searches by topic only.
         const byTopicOnly = action === "start_lesson" || action === "recap"
-        const query = [topicStr, byTopicOnly ? "" : textMessage].filter(Boolean).join(" ").slice(0, 300)
+        const query = [name, byTopicOnly ? "" : textMessage].filter(Boolean).join(" ").slice(0, 300)
 
         const [chunks, courseRes, sessionsRes] = await Promise.all([
-          retrieveMaterialChunks(supabase, { materialId: materialIdStr, query, limit: 6 }),
+          retrieveMaterialChunks(supabase, { materialId: materialIdStr, query, limit: 6, unit }),
           mat.course_id
             ? supabase
                 .from("courses")
@@ -401,7 +409,13 @@ export async function POST(req: NextRequest) {
     const scope = buildTopicScope({
       courseLabel,
       materialTitle,
-      topics: registeredTopics.length ? registeredTopics : cleanTopicList(clientTopics),
+      topics: registeredTopics.length
+        ? registeredTopics
+        : cleanTopicList(
+            (Array.isArray(clientTopics) ? clientTopics : []).filter(
+              (t: unknown) => splitTopic(String(t)).unit === splitTopic(topicStr).unit
+            )
+          ),
       current: topicStr,
     })
 
