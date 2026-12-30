@@ -4,6 +4,7 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 
 type Props = {
   open: boolean
@@ -40,7 +41,7 @@ export function ReflectionSheet({ open, materialId, topic, onClose, onSaved }: P
       const supabase = createClient()
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await getUserSafe()
       if (!user) {
         setError("Please log in again.")
         setSaving(false)
