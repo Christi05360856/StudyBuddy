@@ -131,18 +131,25 @@ export default function AdminDashboardPage() {
     setReprocessing(id)
     setToast(null)
     try {
-      const res = await fetch("/api/admin/reprocess", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ materialId: id }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setToast(data.error || "Reprocess failed")
-      } else {
-        setToast(`Refreshed · ${data.questionsGenerated} questions`)
-        await load()
+      let questions = 0
+      // Large documents take one request per unit
+      for (let call = 0; call < 40; call++) {
+        const res = await fetch("/api/admin/reprocess", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ materialId: id, restart: call === 0 }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          setToast(data.error || "Reprocess failed")
+          return
+        }
+        questions += data.questionsGenerated || 0
+        if (data.done !== false) break
+        setToast(`Unit ${data.completed} of ${data.total} done…`)
       }
+      setToast(`Refreshed · ${questions} questions`)
+      await load()
     } catch {
       setToast("Network error")
     } finally {
