@@ -10,6 +10,7 @@ import { BackButton } from "@/components/back-button"
 import { StudySessionTracker } from "@/components/study-session-tracker"
 import { useMarkStudied } from "@/hooks/use-mark-studied"
 import { createClient } from "@/lib/supabase/client"
+import { getUserSafe } from "@/lib/auth-user"
 import { lagosToday } from "@/lib/streak"
 import { cn } from "@/lib/utils"
 
@@ -55,7 +56,7 @@ function FlashcardsContent() {
     const load = async () => {
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await getUserSafe()
       if (!user || cancelled) {
         setLoading(false)
         return
@@ -142,7 +143,7 @@ function FlashcardsContent() {
     try {
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await getUserSafe()
       if (user) {
         const { data: prevRow } = await supabase
           .from("flashcard_progress")
