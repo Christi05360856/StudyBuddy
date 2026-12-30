@@ -28,7 +28,7 @@ export type GeminiPart =
   | { inline_data: { mime_type: string; data: string } }
 
 export type GeminiResult =
-  | { ok: true; text: string; model: string }
+  | { ok: true; text: string; model: string; finishReason?: string }
   | { ok: false; error: string }
 
 type ReplyPart = { text?: string; thought?: boolean }
@@ -110,7 +110,12 @@ async function callFallback(options: {
     if (!text || typeof text !== "string") {
       return { ok: false, error: `fallback/${model}: empty reply` }
     }
-    return { ok: true, text, model: `fallback:${model}` }
+    return {
+      ok: true,
+      text,
+      model: `fallback:${model}`,
+      finishReason: data?.choices?.[0]?.finish_reason === "length" ? "MAX_TOKENS" : "STOP",
+    }
   } catch (err) {
     const message =
       err instanceof Error && err.name === "AbortError"
@@ -259,6 +264,8 @@ export type GeminiStreamResult =
       chunks: AsyncGenerator<string, void, undefined>
       /** Filled in while the answer streams (when the provider reports it) */
       usage: StreamUsage
+      /** reason is "STOP" only when the AI ended the answer itself. Read after the chunks. */
+      finish: { reason?: string }
     }
   | { ok: false; error: string }
 
@@ -278,6 +285,11 @@ function captureUsage(ev: string, usage: StreamUsage): void {
   } catch {
     // not JSON
   }
+}
+
+function captureFinish(ev: string, finish: { reason?: string }): void {
+  const reason = ev.match(/"finishReason"\s*:\s*"([A-Z_]+)"/)?.[1]
+  if (reason) finish.reason = reason
 }
 
 function textFromEvent(ev: string): string {
@@ -316,6 +328,7 @@ export async function streamGemini(options: {
   const startedAt = Date.now()
   const deadline = startedAt + (options.timeoutMs ?? 40000)
   const usage: StreamUsage = {}
+  const finish: { reason?: string } = {}
   let sawQuota = false
   // With a backup provider configured, do not spend more than ~20s on Gemini before switching
   const geminiBudgetEnd = process.env.FALLBACK_LLM_API_KEY
@@ -387,6 +400,7 @@ export async function streamGemini(options: {
           buffer = events.pop() ?? ""
           for (const ev of events) {
             captureUsage(ev, usage)
+            captureFinish(ev, finish)
             const text = textFromEvent(ev)
             if (text) firstTexts.push(text)
           }
@@ -414,18 +428,20 @@ export async function streamGemini(options: {
               carry = events.pop() ?? ""
               for (const ev of events) {
                 captureUsage(ev, usage)
+                captureFinish(ev, finish)
                 const text = textFromEvent(ev)
                 if (text) yield text
               }
             }
             captureUsage(carry, usage)
+            captureFinish(carry, finish)
             const tail = textFromEvent(carry)
             if (tail) yield tail
           } finally {
             stop()
           }
         }
-        return { ok: true, model, chunks: continued(), usage }
+        return { ok: true, model, chunks: continued(), usage, finish }
       } catch (err) {
         stop()
         const message =
@@ -446,7 +462,8 @@ export async function streamGemini(options: {
   const fallback = await callFallback({
     parts: options.parts,
     json: false,
-    maxOutputTokens: options.maxOutputTokens,
+    // Free backup providers reject very large requests; a cut answer is continued instead
+    maxOutputTokens: Math.min(options.maxOutputTokens ?? 4096, 4096),
     timeoutMs: Math.max(8000, Math.min(25000, deadline - Date.now())),
     systemInstruction: options.systemInstruction,
   })
@@ -456,7 +473,7 @@ export async function streamGemini(options: {
     async function* single(): AsyncGenerator<string, void, undefined> {
       yield text
     }
-    return { ok: true, model, chunks: single(), usage }
+    return { ok: true, model, chunks: single(), usage, finish: { reason: fallback.finishReason } }
   }
   if (fallback && !fallback.ok) errors.push(fallback.error)
 
