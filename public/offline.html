@@ -5,7 +5,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#3b5bdb" />
-  <title>You are offline · StudyBuddy NG</title>
+  <title>StudyBuddy NG</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -29,13 +29,37 @@
     <div class="icon">
       <svg width="30" height="30" viewBox="0 0 24 24" fill="#fcc419"><path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z"/></svg>
     </div>
-    <h1>You are offline</h1>
-    <p>StudyHub needs internet to open your notes and quizzes. Check your connection and try again.</p>
+    <h1 id="t">You are offline</h1>
+    <p id="m">StudyBuddy needs internet to open your notes and quizzes. Check your connection and try again.</p>
     <button onclick="location.reload()">Try again</button>
   </div>
   <script>
-    // As soon as the phone gets internet back, open the app again automatically
+    // This page is also shown when the connection is only SLOW or the server is waking up.
+    // So we check which one it really is and reconnect by ourselves.
+    var t = document.getElementById("t"), m = document.getElementById("m"), tries = 0;
+    function refresh() {
+      if (navigator.onLine) {
+        t.textContent = "Reconnecting\u2026";
+        m.textContent = "Your internet is on but StudyBuddy is slow to answer. Trying again for you.";
+      } else {
+        t.textContent = "You are offline";
+        m.textContent = "StudyBuddy needs internet to open your notes and quizzes. We'll reopen the app as soon as you are back online.";
+      }
+    }
+    refresh();
     window.addEventListener("online", function () { location.reload(); });
+    window.addEventListener("offline", refresh);
+    // Retry quietly: every 3s at first, then every 8s
+    (function loop() {
+      setTimeout(function () {
+        if (navigator.onLine) {
+          tries++;
+          fetch("/api/health", { cache: "no-store" })
+            .then(function () { location.reload(); })
+            .catch(function () { loop(); });
+        } else { loop(); }
+      }, tries < 5 ? 3000 : 8000);
+    })();
   </script>
 </body>
 </html>
